@@ -38,11 +38,11 @@ These control the probability that any given student has each attribute. All val
 | Setting | Default | Notes |
 |---|---|---|
 | `PROB_FRL` | `0.45` | Free/Reduced Lunch eligibility. |
-| `PROB_IEP` | `0.12` | Individualized Education Program. |
+| `PROB_IEP` | `0.12` | Individualized Education Program. Students with an IEP always have `Disability_status = Y`. |
 | `PROB_HISPANIC` | `0.19` | Hispanic/Latino identity. **This is a cascade slider** — raising it also increases Spanish home language speakers and ELL students proportionally. See [Data Realism](data-realism.md) for details. |
-| `PROB_504` | `0.05` | Section 504 Plan. |
+| `PROB_504` | `0.05` | Section 504 Plan. Students with a 504 plan always have `Disability_status = Y`. |
 | `PROB_GIFTED` | `0.08` | Gifted/talented designation. |
-| `PROB_DISABILITY` | `0.11` | Disability status. Disability type is randomly drawn from a weighted set (Autism, SLD, SLI). |
+| ~~`PROB_DISABILITY`~~ | removed | `Disability_status` is now derived: `Y` exactly when a student has an IEP or a 504 plan. Disability type is drawn from the 13 IDEA categories with national-style weights (SLD, speech/language, other health impairment, autism, ...); 504-only students skew toward other health impairment. |
 
 > **Note:** `ELL_status` and `Home_language` are not standalone sliders — they are derived from `PROB_HISPANIC` using a correlation matrix. See [Data Realism](data-realism.md).
 
@@ -51,7 +51,7 @@ These control the probability that any given student has each attribute. All val
 | Setting | Default | Description |
 |---|---|---|
 | `DO_CONTACTS` | `True` | Whether to include household contact rows for each student (parent/guardian name, phone, email, relationship). |
-| `DO_EXTENSIONS` | `False` | Whether to populate `ext.locker_number` and `ext.bus_route` extension fields on student rows. |
+| `DO_EXTENSIONS` | `False` | When `True`, fills `ext.locker_number` (grades 6-12 only) and `ext.bus_route` (~60% of students, `Route 1`-`Route 45`). When `False` both columns are intentionally empty. |
 | `DO_ATTENDANCE` | `False` | Whether to generate an `attendance.csv` file. No file is created when `False`. |
 | `ATT_START_DATE` | `"2025-09-01"` | Start date for attendance records (ISO format). Only used when `DO_ATTENDANCE` is `True`. |
 | `ATT_DAYS` | `5` | Number of school days to generate attendance for. Max 180. |

@@ -57,7 +57,6 @@ with st.expander("Demographics Probabilities"):
     )
     config["PROB_504"] = st.slider("504 Plan", 0.0, 1.0, DEFAULTS["PROB_504"])
     config["PROB_GIFTED"] = st.slider("Gifted", 0.0, 1.0, DEFAULTS["PROB_GIFTED"])
-    config["PROB_DISABILITY"] = st.slider("Disability", 0.0, 1.0, DEFAULTS["PROB_DISABILITY"])
 
 with st.expander("Advanced Settings"):
     config["EMAIL_DOMAIN"] = st.text_input("Custom Email Domain", value=DEFAULTS["EMAIL_DOMAIN"])
