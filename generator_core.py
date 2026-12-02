@@ -1065,8 +1065,10 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             size_range = parse_range(config["STUDENTS_PER_SECTION"])
             # Each student takes one section per period, so a school needs about
             # (teachers x average section size) students to keep every teacher busy.
-            # 10% headroom keeps classes under the 35 cap when a grade's teacher pool is small.
-            estimated_students = int(len(school_teacher_ids) * (size_range[0] + size_range[1]) / 2 * 0.9)
+            # ~28% headroom: keeps classes under the 35 cap when a grade's teacher pool is small, and
+            # leaves each teacher about one prep period (~3.8 of 5 periods taught). Teachers idle in a period are the pool that
+            # co-teachers are drawn from (a co-teacher is never double-booked).
+            estimated_students = int(len(school_teacher_ids) * (size_range[0] + size_range[1]) / 2 * 0.72)
             school_student_objs = []
             for stu_idx in range(estimated_students):
                 stu_id = make_student_id(config["ID_MODE"], base_id_seq, 200000 + (s_idx * 5000) + stu_idx)
@@ -1163,9 +1165,12 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             teacher_load = {t: 0 for t in school_teacher_ids}
             for term in CORE_TERMS:
                 for period in range(1, config["SECTIONS_PER_TEACHER_TERM"] + 1):
-                    for assigned_teacher, s_grade, s_subj, members in plan_period(
-                            period, grade_list, students_by_grade, grade_pools, sec_pool, specialty,
-                            elem_grades, sec_grades, size_range, teacher_load):
+                    period_plan = plan_period(
+                        period, grade_list, students_by_grade, grade_pools, sec_pool, specialty,
+                        elem_grades, sec_grades, size_range, teacher_load)
+                    idle_teachers = set(school_teacher_ids) - {p[0] for p in period_plan}
+                    for assigned_teacher, s_grade, s_subj, members in period_plan:
+                        base_grade = s_grade   # sc_21/sc_22 may relabel s_grade below
                         t_start, t_end = term["Term_start"], term["Term_end"]
                         sec_id = make_section_id(config["ID_MODE"])
                         while sec_id in _seen_section_ids:
@@ -1196,12 +1201,17 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                             ec_report("sc_06", f"Section_id: {sec_id}")
 
                         _cname, _cnum, _cdesc = get_course(s_subj, s_grade)
-                        # Co-teacher assignment: pick a different teacher from the same school
+                        # Co-teacher: a teacher with no section this period, from the same grade pool
+                        # (elementary) or preferably the same subject (secondary). If nobody is free,
+                        # the section simply has no co-teacher.
                         co_teacher_id = ""
                         if config.get("PROB_CO_TEACHER", 0) > 0 and random.random() < config["PROB_CO_TEACHER"]:
-                            co_candidates = [tid for tid in school_teacher_ids if tid != t_id]
+                            pool = grade_pools.get(base_grade, []) if base_grade in elem_grades else sec_pool
+                            co_candidates = [tid for tid in pool if tid in idle_teachers]
+                            co_candidates = [tid for tid in co_candidates if specialty.get(tid) == s_subj] or co_candidates
                             if co_candidates:
                                 co_teacher_id = random.choice(co_candidates)
+                                idle_teachers.discard(co_teacher_id)
                         dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": assigned_teacher, "Teacher_2_id": co_teacher_id, "Name": sec_name, "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": s_grade, "Subject": s_subj, "Term_name": term["Term_name"], "Term_start": t_start, "Term_end": t_end, "Period": str(period)})
                         for s in members:
                             dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": s['Student_id']})

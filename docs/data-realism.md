@@ -123,6 +123,7 @@ Sections and enrollments are built from the students, not at random (`plan_perio
 - Each student is enrolled in exactly one section per period (1..`SECTIONS_PER_TEACHER_TERM`) in every term, always in a section of their own grade. No student/term/period double-bookings.
 - A grade's students are split into uneven groups sized by subject and school level (roughly 15-35).
 - Elementary teachers are bound to a single grade. Secondary teachers have a home subject and teach several grades; teachers never teach two sections in the same period.
+- Co-teachers (`Teacher_2_id`, `PROB_CO_TEACHER`) are drawn only from teachers with no section that period, from the same grade pool (elementary) or preferably the same subject (secondary), so a co-teacher is never double-booked. Teachers teach about 3.8 of 5 periods, which leaves that pool; the actual co-taught share therefore lands around 10-12% at the default setting of 15% (it is an upper bound, not an exact rate).
 - Planted edge cases (sc_13, 17, 25, 35, 36, 38, 39) are applied afterwards on top of this clean baseline.
 
 ## Course Catalog
