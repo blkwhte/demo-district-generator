@@ -178,4 +178,4 @@ All alphanumeric IDs use a short entity-type prefix to prevent Excel from misint
 | Section | `sec-xxxxxxxx` | `sec-92617305` | 4.3B |
 | Staff | `stf-xxxxxxx` | `stf-9309bbf` | 268M |
 
-A per-district collision guard (`_seen_student_ids` / `_seen_section_ids` sets with a retry loop) ensures zero duplicate student and section IDs regardless of district size. Student and teacher emails and usernames have their own guard (see Email / Username Uniqueness). School, teacher and staff IDs are random but not guarded.
+A per-district collision guard (`_seen_student_ids`, `_seen_section_ids` and `_seen_entity_ids` sets with a retry loop, `make_unique_id`) ensures zero duplicate school, teacher, staff, student and section IDs regardless of district size. This matters at scale: 7-hex-character teacher IDs collided once in a 250-school, 15.6k-teacher run before the guard. Student and teacher emails and usernames have their own guard (see Email / Username Uniqueness).

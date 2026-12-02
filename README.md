@@ -30,7 +30,7 @@ python3 cli.py
 
 ## Key Capabilities
 
-- **Scalable generation** — from a single 5-school district to 500+ schools with hundreds of thousands of students, with student and section IDs guaranteed unique within a district (per-district collision guard)
+- **Scalable generation** — from a single 5-school district to 500+ schools with hundreds of thousands of students, with school, teacher, staff, student and section IDs guaranteed unique within a district (per-district collision guard)
 - **Realistic data at scale** — Census Bureau-sourced name pools (255,600 unique name combinations) with uniform sampling, preventing name repetition even at large scale
 - **Correlated demographics** — Hispanic/Latino identity, home language (Spanish), and ELL status are derived from a single slider using national NCES averages, keeping all three fields internally consistent
 - **Optional attendance data** — Clever-format `attendance.csv` (daily and/or section records) for a short window of recent school days

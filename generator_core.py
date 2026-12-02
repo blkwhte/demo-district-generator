@@ -712,6 +712,15 @@ def make_section_id(mode):
 def make_staff_id(mode, base=0, counter=0):
     return f"stf-{uuid.uuid4().hex[:7]}" if mode == 'alphanumeric' else get_sequential_id(base, counter)
 
+def make_unique_id(maker, seen, mode, base=0, counter=0):
+    """Make an ID with `maker` that is not in `seen`, and record it. Alphanumeric IDs are random
+    (7 hex chars can collide across ~15k teachers), so retry; sequential IDs are unique by construction."""
+    new_id = maker(mode, base, counter)
+    while mode == 'alphanumeric' and new_id in seen:
+        new_id = maker(mode, base, counter)
+    seen.add(new_id)
+    return new_id
+
 def get_sequential_id(base, counter):
     return str(base + counter)
 
@@ -972,7 +981,7 @@ def generate_attendance(config, dist_db, terms, today=None):
     by_school = {}
     for e in dist_db["enrollments"]:
         by_school.setdefault(e["School_id"], {}).setdefault(e["Student_id"], []).append(e["Section_id"])
-    budget = max(2000, MAX_ATTENDANCE_ROWS // max(1, len(dist_db["schools"])))
+    budget = max(200, MAX_ATTENDANCE_ROWS // max(1, len(dist_db["schools"])))
     rows, seen_keys, seen_ids = [], set(), set()
 
     def add(student_id, school_id, section_id, d, a_type, status, code):
@@ -1175,24 +1184,25 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
         _seen_student_ids = set()
         _seen_section_ids = set()
         _seen_usernames = set()
+        _seen_entity_ids = set()   # school / teacher / staff IDs (random in alphanumeric mode)
 
         school_type_sequence = get_school_type_sequence(config["SCHOOLS_PER_DISTRICT"])
         _seen_student_ids = set()   # collision guard — scoped per district
         _seen_section_ids = set()   # collision guard — scoped per district
 
         for s_idx in range(config["SCHOOLS_PER_DISTRICT"]):
-            school_id = make_school_id(config["ID_MODE"], base_id_seq, s_idx * 10000)
+            school_id = make_unique_id(make_school_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, s_idx * 10000)
             school_type = school_type_sequence[s_idx]
             low, high = ('KG', '5') if 'Elementary' in school_type else ('6', '8') if 'Middle' in school_type else ('9', '12') if 'High' in school_type else ('KG', '12')
 
             prin_first, prin_last = census_full_name()
             dist_db["schools"].append({"School_id": school_id, "School_name": f"{census_last_name()} {school_type}", "School_number": f"{s_idx + 1:02d}", "Low_grade": low, "High_grade": high, "Principal": f"{prin_first} {prin_last}", "Principal_email": f"principal.{school_id}@{current_domain}", "School_address": fake.street_address(), "School_city": random.choice(REAL_LOCATIONS.get(state_abbr, [("City", "000")]))[0], "School_state": state_abbr, "School_zip": f"900{random.randint(10, 99)}", "School_phone": fake.phone_number()})
-            dist_db["staff"].append({"School_id": school_id, "Staff_id": make_staff_id(config["ID_MODE"], base_id_seq, 90000 + s_idx), "Staff_email": f"principal.{school_id}@{current_domain}", "First_name": prin_first, "Last_name": prin_last, "Department": "Administration", "Title": "Principal"})
+            dist_db["staff"].append({"School_id": school_id, "Staff_id": make_unique_id(make_staff_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, 90000 + s_idx), "Staff_email": f"principal.{school_id}@{current_domain}", "First_name": prin_first, "Last_name": prin_last, "Department": "Administration", "Title": "Principal"})
 
             num_teachers = parse_count(config["TEACHERS_PER_SCHOOL"])
             school_teacher_ids = []
             for t_idx in range(num_teachers):
-                t_id = make_teacher_id(config["ID_MODE"], base_id_seq, (s_idx * 1000) + t_idx)
+                t_id = make_unique_id(make_teacher_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, (s_idx * 1000) + t_idx)
                 _tf, _tl = census_full_name()
                 uname, email = generate_email_username(_tf, _tl, current_domain, config["USERNAME_FMT"], _seen_usernames)
                 dist_db["teachers"].append({"School_id": school_id, "Teacher_id": t_id, "Teacher_number": t_id, "State_teacher_id": f"{state_abbr}-{t_id}", "Teacher_email": email, "Username": uname, "First_name": _tf, "Last_name": _tl, "Title": "Teacher"})
@@ -1408,7 +1418,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             # Sc 35: Teacher with No Student Mapping
             # Done once (first school only): add a real teacher whose sections get zero enrollments.
             if ec_active("sc_35") and s_idx == 0:
-                sc35_t_id = make_teacher_id(config["ID_MODE"], base_id_seq, 88801)
+                sc35_t_id = make_unique_id(make_teacher_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, 88801)
                 _sc35f, _sc35l = census_full_name()
                 sc35_uname, sc35_email = generate_email_username(_sc35f, _sc35l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                 dist_db["teachers"].append({"School_id": school_id, "Teacher_id": sc35_t_id, "Teacher_number": sc35_t_id, "State_teacher_id": f"{state_abbr}-{sc35_t_id}", "Teacher_email": sc35_email, "Username": sc35_uname, "First_name": _sc35f, "Last_name": _sc35l, "Title": "Teacher"})
@@ -1427,7 +1437,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 sc36_teacher_id = school_teacher_ids[0]
                 sc36_teacher_sections = [sec for sec in dist_db["sections"] if sec["Teacher_id"] == sc36_teacher_id and sec["School_id"] == school_id]
                 if sc36_teacher_sections:
-                    sc36_stu_id = make_student_id(config["ID_MODE"], base_id_seq, 88802)
+                    sc36_stu_id = make_unique_id(make_student_id, _seen_student_ids, config["ID_MODE"], base_id_seq, 88802)
                     sc36_f, sc36_l = census_full_name()
                     sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                     sc36_grade = sc36_teacher_sections[0]["Grade"] if sc36_teacher_sections[0]["Grade"] in grade_list else grade_list[0]
@@ -1439,7 +1449,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     ec_report("sc_36", f"Student_id: {sc36_stu_id} enrolled only in sections of Teacher_id: {sc36_teacher_id} ({len(sc36_teacher_sections)} sections)")
 
             if s_idx == 0:
-                dist_db["staff"].insert(0, {"School_id": school_id, "Staff_id": make_staff_id(config["ID_MODE"], base_id_seq, 99999), "Staff_email": f"admin@{current_domain}", "First_name": "System", "Last_name": "Admin", "Department": "Central", "Title": "Admin"})
+                dist_db["staff"].insert(0, {"School_id": school_id, "Staff_id": make_unique_id(make_staff_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, 99999), "Staff_email": f"admin@{current_domain}", "First_name": "System", "Last_name": "Admin", "Department": "Central", "Title": "Admin"})
 
         # --- RESOURCE GENERATION (district-wide) ---
         # 1-3 synthetic resources per course, capped at MAX_RESOURCES for the district. Courses are
@@ -1507,7 +1517,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
 
             if ec_active("sc_23"):
                 scen_23_school = dist_db["schools"][-1]
-                split_school_id = make_school_id(config["ID_MODE"], base_id_seq, 99999)
+                split_school_id = make_unique_id(make_school_id, _seen_entity_ids, config["ID_MODE"], base_id_seq, 99999)
                 split_school = scen_23_school.copy(); split_school["School_id"] = split_school_id; split_school["School_name"] = scen_23_school["School_name"] + " - Annex"
                 dist_db["schools"].append(split_school)
                 ec_report("sc_23", f"Split Annex: {split_school_id}")

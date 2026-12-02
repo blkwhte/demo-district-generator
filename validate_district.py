@@ -180,8 +180,15 @@ for r in E0:
     if s["Term_name"].startswith("Summer"):   # optional overlay: not every student attends
         summer_students.add(r["Student_id"])
         continue
-    terms[r["Student_id"]].add(s["Term_name"])
     per_term[r["Student_id"]][s["Term_name"]] += 1
+# term coverage uses every enrollment of an unplanted student (a planted section still counts as being enrolled);
+# at 250 schools ~10% of sections are planted, so a few students have a whole term of planted sections
+for r in E:
+    if r["Student_id"] in P_STU:
+        continue
+    t = secmap[r["Section_id"]]["Term_name"]
+    if not t.startswith("Summer"):
+        terms[r["Student_id"]].add(t)
 report("student double-booked in same term/period", sum(1 for v in slot.values() if v > 1))
 nterms = len({r["Term_name"] for r in SE if not r["Term_name"].startswith("Summer")})
 report("students not enrolled in every term", sum(1 for r in SU0 if r["Student_id"] in enr and len(terms.get(r["Student_id"], ())) < nterms))
