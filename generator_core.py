@@ -1441,13 +1441,15 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             dist_db["enrollments"] = [e for e in dist_db["enrollments"] if e["Section_id"] != sc39_sec_id] + keep
             ec_report("sc_39", f"Section_id: {sc39_sec_id} reduced to {len(keep)} enrollment(s)")
 
+        scen_17_student = None
         if ec_active("sc_17") and dist_db["enrollments"] and dist_db["students"]:
             scen_17_student = dist_db["students"][0]["Student_id"]
             dist_db["enrollments"] = [e for e in dist_db["enrollments"] if e["Student_id"] != scen_17_student]
             ec_report("sc_17", f"Student_id: {scen_17_student}")
 
         if ec_active("sc_25") and len(dist_db["students"]) > 1 and dist_db["sections"]:
-            scen_25_student = dist_db["students"][-1]
+            # never re-enroll the sc_17 student (sc_02 can make the last student a copy of student 0)
+            scen_25_student = next(st for st in reversed(dist_db["students"]) if st["Student_id"] != scen_17_student)
             scen_25_section = dist_db["sections"][0]
             dist_db["enrollments"].append({"School_id": scen_25_section["School_id"], "Section_id": scen_25_section["Section_id"], "Student_id": scen_25_student["Student_id"]})
             ec_report("sc_25", f"Student: {scen_25_student['Student_id']} forced into Section: {scen_25_section['Section_id']}")
