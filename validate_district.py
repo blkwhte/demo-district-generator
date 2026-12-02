@@ -219,6 +219,44 @@ for col in ("ext.locker_number", "ext.bus_route"):
 print(f"     Race Unknown: {100*sum(1 for r in SU if r['Race']=='Unknown')/len(SU):.1f}%")
 
 # ------------------------------------------------------------------
+# attendance.csv (optional file)
+# ------------------------------------------------------------------
+att_hits = glob.glob(os.path.join(folder, "*attendance.csv"))
+if att_hits:
+    import datetime
+    with open(att_hits[0], newline="", encoding="utf-8-sig") as f:
+        AT = list(csv.DictReader(f))
+    print("== Attendance")
+    clever_cols = ["Student_id", "School_id", "Section_id", "Attendance_date", "Attendance_type", "Attendance_status", "Excuse_code", "Attendance_id"]
+    report("attendance.csv columns differ from Clever's spec", 0 if list(AT[0].keys() if AT else clever_cols) == clever_cols else 1)
+    A0 = [r for r in AT if r["Student_id"] not in P_STU and r["Section_id"] not in P_SEC]
+    print(f"     {len(AT)} rows, {len({r['Attendance_date'] for r in AT})} school days, {len({r['Student_id'] for r in AT})} students")
+    report("invalid Attendance_status (present/absent/tardy)", sum(1 for r in A0 if r["Attendance_status"] not in ("present", "absent", "tardy")))
+    report("invalid Attendance_type (daily/section)", sum(1 for r in A0 if r["Attendance_type"] not in ("daily", "section")))
+    report("daily rows with a Section_id", sum(1 for r in A0 if r["Attendance_type"] == "daily" and r["Section_id"]))
+    report("section rows without a Section_id", sum(1 for r in A0 if r["Attendance_type"] == "section" and not r["Section_id"]))
+    report("duplicate (date, student, section, school) records", sum(1 for v in collections.Counter((r["Attendance_date"], r["Student_id"], r["Section_id"], r["School_id"]) for r in AT).values() if v > 1))
+    report("duplicate Attendance_id", dup(AT, "Attendance_id"))
+    report("Excuse_code on a present record", sum(1 for r in A0 if r["Attendance_status"] == "present" and r["Excuse_code"]))
+    def bad_date(d):
+        try:
+            return datetime.date.fromisoformat(d).weekday() >= 5
+        except ValueError:
+            return True
+    report("attendance dates that are invalid or fall on a weekend", sum(1 for r in A0 if bad_date(r["Attendance_date"])))
+    report("attendance for an unknown student or section", sum(1 for r in A0 if r["Student_id"] not in stu_ids or (r["Section_id"] and r["Section_id"] not in sec_ids)))
+    enrolled = {(r["Student_id"], r["Section_id"]) for r in E}
+    report("section attendance for a student not enrolled in that section", sum(1 for r in A0 if r["Section_id"] and (r["Student_id"], r["Section_id"]) not in enrolled))
+    report("section attendance outside the section's term dates", sum(1 for r in A0 if r["Section_id"] in secmap and not (secmap[r["Section_id"]]["Term_start"] <= r["Attendance_date"] <= secmap[r["Section_id"]]["Term_end"])))
+    report("attendance School_id differs from the section/student's school", sum(1 for r in A0 if r["School_id"] != (secmap[r["Section_id"]]["School_id"] if r["Section_id"] in secmap else (stumap[r["Student_id"]]["School_id"] if r["Student_id"] in stumap else r["School_id"]))))
+    if AT:
+        oldest = min(r["Attendance_date"] for r in AT)
+        age = (datetime.date.today() - datetime.date.fromisoformat(oldest)).days
+        print(f"     oldest record {oldest} ({age} days ago)" + ("  [WARN: Clever retains attendance for 6 months]" if age > 183 else ""))
+        st = collections.Counter(r["Attendance_status"] for r in AT)
+        print("     status mix:", {k: f"{100*v/len(AT):.1f}%" for k, v in st.most_common()})
+
+# ------------------------------------------------------------------
 # Planted edge cases: what the report says vs what is in the data
 # ------------------------------------------------------------------
 if planted:

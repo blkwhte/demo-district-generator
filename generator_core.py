@@ -162,10 +162,6 @@ def resolve_start_year(config):
     val = str(config.get("SCHOOL_START_YEAR", "")).strip()
     return int(val) if val.isdigit() else current_school_start_year()
 
-def resolve_att_start_date(config):
-    """ATT_START_DATE if set, otherwise September 1 of the resolved school year."""
-    return str(config.get("ATT_START_DATE", "")).strip() or f"{resolve_start_year(config)}-09-01"
-
 DEFAULTS = {
     "ID_MODE": "alphanumeric",
     "OUTPUT_FORMAT": "csv",
@@ -189,9 +185,9 @@ DEFAULTS = {
     "DO_CONTACTS": True,
     "DO_RESOURCES": False,
     "DO_ATTENDANCE": False,
-    "ATT_START_DATE": "",      # "" = auto: Sept 1 of the school start year
+    "ATT_START_DATE": "",      # "" = auto: the most recent ATT_DAYS school days up to today
     "ATT_DAYS": 5,
-    "ATT_MODE": "Section",
+    "ATT_MODE": "Section",     # "Section", "Daily" or "Both"
     "PROB_CO_TEACHER": 0.15,  # Probability any section gets a co-teacher assigned (Teacher_2_id).
     "EDGE_CASES": []  # List of scenario keys, e.g. ["sc_01", "sc_07"]. Empty = no edge cases.
 }
@@ -923,6 +919,127 @@ def plan_period(period, grade_order, students_by_grade, grade_pools, sec_pool, s
             plan.append((t, g, subj, grp))
     return plan
 
+# ==========================================
+# 3c. ATTENDANCE (optional attendance.csv)
+# ==========================================
+# Clever attendance.csv: Student_id, School_id, Section_id, Attendance_date (YYYY-MM-DD),
+# Attendance_type (daily | section), Attendance_status (present | absent | tardy), Excuse_code,
+# Attendance_id. One record per (date, student, section, school); daily rows have no Section_id.
+# Clever keeps attendance for 6 months after attendance_date, so the default window is the most
+# recent school days, not the start of the year.
+ATT_EXCUSE_CODES = ["ILLNESS", "MEDICAL", "FAMILY", "TRANSPORT", "RELIGIOUS"]   # district-defined; free text in Clever
+MAX_ATTENDANCE_ROWS = 250000   # hard cap per district; split across schools so every school gets some data
+
+def school_day_window(config, terms, today=None):
+    """ISO dates (Mon-Fri, inside a term) attendance is generated for.
+    ATT_START_DATE set: the next ATT_DAYS school days from that date. Otherwise: the most recent
+    ATT_DAYS school days up to today (or the end of the last term if the year is over)."""
+    today = today or datetime.date.today()
+    days_n = max(1, int(config.get("ATT_DAYS", 5)))
+    in_term = lambda iso: any(t["Term_start"] <= iso <= t["Term_end"] for t in terms)
+    first = datetime.date.fromisoformat(min(t["Term_start"] for t in terms))
+    last = datetime.date.fromisoformat(max(t["Term_end"] for t in terms))
+    explicit = str(config.get("ATT_START_DATE", "")).strip()
+    out = []
+    if explicit or today < first:           # walk forward (from the requested date, or the first day of school)
+        d = datetime.date.fromisoformat(explicit) if explicit else first
+        for _ in range(800):
+            if d.weekday() < 5 and in_term(d.isoformat()):
+                out.append(d.isoformat())
+                if len(out) == days_n: break
+            d += datetime.timedelta(days=1)
+    else:                                   # walk back from today (or the end of the year)
+        d = min(today, last)
+        for _ in range(800):
+            if d < first: break
+            if d.weekday() < 5 and in_term(d.isoformat()):
+                out.append(d.isoformat())
+                if len(out) == days_n: break
+            d -= datetime.timedelta(days=1)
+    return sorted(out)
+
+def generate_attendance(config, dist_db, terms, today=None):
+    """Attendance rows for the school days in the window, built from the final sections/enrollments.
+    ATT_MODE: "Section" (one row per student per section per day), "Daily" (one row per student per day)
+    or "Both". About 5% of student-days are absences (a ~10% chronic-absence group drives most of them),
+    ~70% of absences carry an excuse code, and ~2.5% of section-days are tardy. A student is absent
+    in all their sections on an absent day. Rows are capped at MAX_ATTENDANCE_ROWS per district."""
+    mode = config.get("ATT_MODE", "Section")
+    days = school_day_window(config, terms, today)
+    if not days:
+        return []
+    sections = {sec["Section_id"]: sec for sec in dist_db["sections"]}
+    by_school = {}
+    for e in dist_db["enrollments"]:
+        by_school.setdefault(e["School_id"], {}).setdefault(e["Student_id"], []).append(e["Section_id"])
+    budget = max(2000, MAX_ATTENDANCE_ROWS // max(1, len(dist_db["schools"])))
+    rows, seen_keys, seen_ids = [], set(), set()
+
+    def add(student_id, school_id, section_id, d, a_type, status, code):
+        key = (d, student_id, section_id, school_id)
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        att_id = f"att-{uuid.uuid4().hex[:12]}"
+        while att_id in seen_ids:
+            att_id = f"att-{uuid.uuid4().hex[:12]}"
+        seen_ids.add(att_id)
+        rows.append({"Student_id": student_id, "School_id": school_id, "Section_id": section_id, "Attendance_date": d,
+                     "Attendance_type": a_type, "Attendance_status": status, "Excuse_code": code, "Attendance_id": att_id})
+
+    for school_id, by_student in by_school.items():
+        student_ids = list(by_student)
+        random.shuffle(student_ids)
+        school_rows_start = len(rows)
+        for stu in student_ids:
+            if len(rows) - school_rows_start >= budget:
+                break
+            secs = [sections[sid] for sid in by_student[stu] if sid in sections]
+            p_absent = 0.20 if random.random() < 0.10 else 0.035      # chronic-absence group vs everyone else
+            for d in days:
+                active = [sec for sec in secs if sec["Term_start"] <= d <= sec["Term_end"]]
+                if not active:
+                    continue
+                absent_day = random.random() < p_absent
+                code = random.choice(ATT_EXCUSE_CODES) if random.random() < 0.7 else ""
+                if mode in ("Daily", "Both"):
+                    status = "absent" if absent_day else ("tardy" if random.random() < 0.015 else "present")
+                    add(stu, school_id, "", d, "daily", status, code if status == "absent" else "")
+                if mode in ("Section", "Both"):
+                    for sec in active:
+                        if absent_day:
+                            add(stu, school_id, sec["Section_id"], d, "section", "absent", code)
+                        elif random.random() < 0.025:
+                            add(stu, school_id, sec["Section_id"], d, "section", "tardy", random.choice(ATT_EXCUSE_CODES) if random.random() < 0.3 else "")
+                        else:
+                            add(stu, school_id, sec["Section_id"], d, "section", "present", "")
+    rows.sort(key=lambda r: (r["Attendance_date"], r["Student_id"], r["Section_id"]))
+    return rows
+
+def current_attendance(db):
+    """Attendance rows that still match the current students/sections (3-day mutations can remove or
+    move them). School_id follows the section (section rows) or the student's current school(s)
+    (daily rows; a student planted in two schools keeps a row for each). Keys stay unique."""
+    sec_school = {sec["Section_id"]: sec["School_id"] for sec in db["sections"]}
+    stu_schools = {}
+    for st in db["students"]:
+        stu_schools.setdefault(st["Student_id"], set()).add(st["School_id"])
+    out, seen = [], set()
+    for a in db["attendance"]:
+        schools = stu_schools.get(a["Student_id"])
+        if not schools or (a["Section_id"] and a["Section_id"] not in sec_school):
+            continue
+        if a["Section_id"]:
+            school = sec_school[a["Section_id"]]
+        else:
+            school = a["School_id"] if a["School_id"] in schools else sorted(schools)[0]
+        key = (a["Attendance_date"], a["Student_id"], a["Section_id"], school)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({**a, "School_id": school})
+    return out
+
 def init_files(out_dir, schema, do_attendance=False, do_resources=False):
     HEADERS = {
         "schools": ["School_id", "School_name", "School_number", "Low_grade", "High_grade", "Principal", "Principal_email", "School_address", "School_city", "School_state", "School_zip", "School_phone"],
@@ -931,7 +1048,7 @@ def init_files(out_dir, schema, do_attendance=False, do_resources=False):
         "students": ["School_id", "Student_id", "Student_number", "State_id", "Last_name", "First_name", "Grade", "Gender", "DOB", "Student_email", "Username", "Race", "Hispanic_latino", "Home_language", "IEP_status", "FRL_status", "ELL_status", "Section_504_status", "Gifted_status", "Disability_status", "Disability_type", "Disability_code", "ext.locker_number", "ext.bus_route", "Contact_relationship", "Contact_type", "Contact_name", "Contact_phone", "Contact_phone_type", "Contact_email", "Contact_sis_id"],
         "sections": ["School_id", "Section_id", "Teacher_id", "Teacher_2_id", "Name", "Course_name", "Course_number", "Course_description", "Grade", "Subject", "Term_name", "Term_start", "Term_end", "Period"],
         "enrollments": ["School_id", "Section_id", "Student_id"],
-        "attendance": ["Attendance_id", "School_id", "Student_id", "Section_id", "Attendance_date", "Attendance_status", "Attendance_type", "Excuse_code"],
+        "attendance": ["Student_id", "School_id", "Section_id", "Attendance_date", "Attendance_type", "Attendance_status", "Excuse_code", "Attendance_id"],   # Clever attendance.csv column order
         "resources": ["Resource_id", "Title"],
         "users": ["School_name", "User_type", "User_id", "First_name", "Last_name", "Email", "Username", "Grade", "DOB"],
         "anyschool_sections": ["School_name", "Section_id", "User_id", "Teacher_id", "School_number", "Subject", "Period", "Section_name"]
@@ -1018,7 +1135,7 @@ def export_district_state(config, base_dir, dist_name, folder_suffix, db):
         for data, key in [(db["schools"], "std_schools"), (db["teachers"], "std_teachers"), (db["staff"], "std_staff"), (db["students"], "std_students"), (db["sections"], "std_sections"), (db["enrollments"], "std_enrollments")]:
             append_data(data, file_paths[key])
         if config.get("DO_ATTENDANCE", False) and "std_attendance" in file_paths:
-            append_data(db["attendance"], file_paths["std_attendance"])
+            append_data(current_attendance(db), file_paths["std_attendance"])
         if config.get("DO_RESOURCES", False) and "std_resources" in file_paths:
             append_data(db["resources"], file_paths["std_resources"])
     if "as_users" in file_paths:
@@ -1453,6 +1570,11 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             scen_25_section = dist_db["sections"][0]
             dist_db["enrollments"].append({"School_id": scen_25_section["School_id"], "Section_id": scen_25_section["Section_id"], "Student_id": scen_25_student["Student_id"]})
             ec_report("sc_25", f"Student: {scen_25_student['Student_id']} forced into Section: {scen_25_section['Section_id']}")
+
+        # --- ATTENDANCE (optional) ---
+        if config.get("DO_ATTENDANCE", False):
+            att_terms = CORE_TERMS + ([generate_summer_term(str(start_year))] if config.get("INCLUDE_SUMMER", False) else [])
+            dist_db["attendance"] = generate_attendance(config, dist_db, att_terms)
 
         # --- 3-DAY ROTATION ENGINE ---
         if not do_3_day:

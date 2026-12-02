@@ -143,18 +143,20 @@ The web app automatically zips the entire output directory for download.
 
 ### attendance.csv
 
-**Not implemented.** Reserved for future use; the generator does not write attendance rows and the option is hidden in the UI.
+Only generated when `DO_ATTENDANCE = True`. Column names, order and values follow Clever's Attendance Data spec (`attendance.csv`, SFTP ingestion). One record per `(Attendance_date, Student_id, Section_id, School_id)`; daily records have no `Section_id`.
 
 | Field | Example | Notes |
 |---|---|---|
-| `Attendance_id` | `att-...` | |
-| `School_id` | `sch-a3f9b2` | |
 | `Student_id` | `stu-c2e841` | |
-| `Section_id` | `sec-f1a29b34` | Present in Section mode |
-| `Attendance_date` | `2025-09-01` | |
-| `Attendance_status` | `present` | |
-| `Attendance_type` | `Section` or `Daily` | Matches ATT_MODE |
-| `Excuse_code` | `` | Populated for excused absences |
+| `School_id` | `sch-a3f9b2` | The section's school (section rows) or the student's school (daily rows) |
+| `Section_id` | `sec-f1a29b34` | Section rows only; blank for `daily` |
+| `Attendance_date` | `2026-12-01` | `YYYY-MM-DD`, a weekday inside a term |
+| `Attendance_type` | `section` or `daily` | Per `ATT_MODE` |
+| `Attendance_status` | `present` | `present`, `absent` or `tardy` |
+| `Excuse_code` | `ILLNESS` | District-defined. Set on ~70% of absences and ~30% of tardies; empty for present |
+| `Attendance_id` | `att-3fa9c01b22de` | Unique per record |
+
+Generation details: about 5% of student-days are absent (a ~10% chronic-absence group accounts for most), an absent student is absent in all their sections that day, and ~2.5% of section records are tardy. Section records are only created for sections that are active on that date and that the student is enrolled in. The window is the most recent school days by default (Clever retains attendance for 6 months), and output is capped at 250,000 rows per district.
 
 ---
 

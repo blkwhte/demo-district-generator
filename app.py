@@ -20,6 +20,15 @@ with st.sidebar:
     # --- OPTIONAL DATA FILES ---
     st.markdown("---")
     st.header("Optional Data Files")
+    config["DO_ATTENDANCE"] = st.checkbox(
+        "Generate Attendance Data",
+        value=DEFAULTS.get("DO_ATTENDANCE", False),
+        help="Generates attendance.csv in Clever's format for a short window of recent school days (weekdays inside a term). Clever keeps attendance for 6 months, so the default window is the most recent days up to today."
+    )
+    if config["DO_ATTENDANCE"]:
+        config["ATT_DAYS"] = st.number_input("Attendance: school days", min_value=1, max_value=30, value=DEFAULTS.get("ATT_DAYS", 5))
+        config["ATT_MODE"] = st.selectbox("Attendance mode", options=["Section", "Daily", "Both"], index=0, help="Section: one row per student per section per day. Daily: one row per student per day. Both: both row types. Output is capped at about 250,000 rows per district (students are sampled per school once the cap is hit).")
+        config["ATT_START_DATE"] = st.text_input("Attendance start date (YYYY-MM-DD, optional)", value="", help="Leave blank for the most recent school days up to today. If set, attendance covers the next school days from this date.").strip()
     config["DO_RESOURCES"] = st.checkbox(
         "Generate Resources Data",
         value=DEFAULTS.get("DO_RESOURCES", False),
