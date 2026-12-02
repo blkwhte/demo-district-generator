@@ -37,6 +37,10 @@ username, email = generate_email_username(first, last, domain, fmt)
 # first, last, email, username are all used from the same draw
 ```
 
+### Email / Username Uniqueness
+
+Student and teacher emails and usernames share one per-district uniqueness set. `generate_email_username(..., seen)` tries a few random 2-digit suffixes (`first.last47`), and if they are taken the suffix widens to 3, 4, 5... digits, so no two people in a district ever share an email or username, at any size. Widening is rare at 286k students; it only kicks in for repeated names. Deliberately planted copies (sc_01 teacher, sc_02 student) still duplicate by design.
+
 Faker is still used for addresses (`fake.street_address()`), phone numbers (`fake.phone_number()`), and dates of birth (`fake.date_between()`).
 
 ---

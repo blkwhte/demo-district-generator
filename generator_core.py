@@ -732,10 +732,20 @@ def generate_dob(grade, start_year=None):
     age = grade_map.get(grade, 10)
     return fake.date_between(start_date=datetime.date(start_year - age - 1, 9, 2), end_date=datetime.date(start_year - age, 9, 1)).strftime('%Y-%m-%d')
 
-def generate_email_username(first, last, domain, fmt):
+def generate_email_username(first, last, domain, fmt, seen=None):
+    """Build first.last## username + email.
+    `seen` is a per-district set shared by students AND teachers; the result is guaranteed
+    not to be in it (and is added to it). A few 2-digit suffixes are tried first, then the
+    suffix widens (3, 4, 5... digits) so uniqueness holds at any district size."""
     f, l = re.sub(r'[^a-z]', '', first.lower()), re.sub(r'[^a-z]', '', last.lower())
-    u = f"{f}.{l}{random.randint(10, 99)}"
-    return u, f"{u}@{domain}"
+    digits = 2
+    while True:
+        for _ in range(5):
+            u = f"{f}.{l}{random.randint(10 ** (digits - 1), 10 ** digits - 1)}"
+            if seen is None or u not in seen:
+                if seen is not None: seen.add(u)
+                return u, f"{u}@{domain}"
+        digits += 1
 
 def generate_term_schedule(anchor_year_str, num_terms):
     y_start = int(anchor_year_str)
@@ -1021,6 +1031,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
         dist_db = {"schools": [], "teachers": [], "staff": [], "students": [], "sections": [], "enrollments": [], "attendance": [], "resources": []}
         _seen_student_ids = set()
         _seen_section_ids = set()
+        _seen_usernames = set()
 
         school_type_sequence = get_school_type_sequence(config["SCHOOLS_PER_DISTRICT"])
         _seen_student_ids = set()   # collision guard — scoped per district
@@ -1040,7 +1051,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             for t_idx in range(num_teachers):
                 t_id = make_teacher_id(config["ID_MODE"], base_id_seq, (s_idx * 1000) + t_idx)
                 _tf, _tl = census_full_name()
-                uname, email = generate_email_username(_tf, _tl, current_domain, config["USERNAME_FMT"])
+                uname, email = generate_email_username(_tf, _tl, current_domain, config["USERNAME_FMT"], _seen_usernames)
                 dist_db["teachers"].append({"School_id": school_id, "Teacher_id": t_id, "Teacher_number": t_id[:8], "State_teacher_id": f"{state_abbr}-{t_id[:8]}", "Teacher_email": email, "Username": uname, "First_name": _tf, "Last_name": _tl, "Title": "Teacher"})
                 school_teacher_ids.append(t_id)
 
@@ -1085,7 +1096,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     stu_id = school_teacher_ids[0]
                     ec_report("sc_29", f"Matched ID: {stu_id}")
 
-                uname, email = generate_email_username(f, l, current_domain, config["USERNAME_FMT"])
+                uname, email = generate_email_username(f, l, current_domain, config["USERNAME_FMT"], _seen_usernames)
 
                 # Email edge cases
                 if ec_active("sc_09") and random.random() < 0.02:
@@ -1241,7 +1252,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             if ec_active("sc_35") and s_idx == 0:
                 sc35_t_id = make_teacher_id(config["ID_MODE"], base_id_seq, 88801)
                 _sc35f, _sc35l = census_full_name()
-                sc35_uname, sc35_email = generate_email_username(_sc35f, _sc35l, current_domain, config["USERNAME_FMT"])
+                sc35_uname, sc35_email = generate_email_username(_sc35f, _sc35l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                 dist_db["teachers"].append({"School_id": school_id, "Teacher_id": sc35_t_id, "Teacher_number": sc35_t_id[:8], "State_teacher_id": f"{state_abbr}-{sc35_t_id[:8]}", "Teacher_email": sc35_email, "Username": sc35_uname, "First_name": _sc35f, "Last_name": _sc35l, "Title": "Teacher"})
                 for p_idx in range(config["SECTIONS_PER_TEACHER_TERM"]):
                     sc35_sec_id = make_section_id(config["ID_MODE"])
@@ -1260,7 +1271,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 if sc36_teacher_sections:
                     sc36_stu_id = make_student_id(config["ID_MODE"], base_id_seq, 88802)
                     sc36_f, sc36_l = census_full_name()
-                    sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"])
+                    sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                     sc36_grade = sc36_teacher_sections[0]["Grade"] if sc36_teacher_sections[0]["Grade"] in grade_list else grade_list[0]
                     sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id[:8], "State_id": f"{state_abbr}-{sc36_stu_id[:8]}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
                     dist_db["students"].append(sc36_stu)
