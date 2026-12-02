@@ -786,6 +786,7 @@ def generate_household_contacts(student_last_name):
 ELEMENTARY_GRADES = ["KG", "1", "2", "3", "4", "5"]
 SCHEDULE_SUBJECTS = ['ELA', 'Math', 'Science', 'History', 'PE', 'Art']
 SECTION_MIN, SECTION_MAX = 15, 35
+SC_32_MAX = 25   # cap on sections planted with out-of-session terms (per district)
 
 def parse_range(val_input, default=(18, 32)):
     """'18-32' -> (18, 32); '25' -> (25, 25). Falls back to default."""
@@ -1190,9 +1191,6 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                         elif ec_active("sc_22") and r_sec < 0.08:
                             s_grade = "PK"
                             ec_report("sc_22", f"Section_id: {sec_id} (Subject: {s_subj}, Classified as PK)")
-                        elif ec_active("sc_32") and r_sec < 0.09:
-                            t_start, t_end = f"{start_year + 10}-08-01", f"{start_year + 10}-12-15"
-                            ec_report("sc_32", f"Section_id: {sec_id} (Start: {t_start})")
                         elif ec_active("sc_06") and r_sec > 0.98:
                             assigned_teacher = ""
                             ec_report("sc_06", f"Section_id: {sec_id}")
@@ -1338,6 +1336,15 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     t_copy = t.copy(); t_copy["School_id"] = school_b
                     dist_db["teachers"].append(t_copy)
                     ec_report("sc_37", f"Teacher_id: {t_copy['Teacher_id']} duplicated into school {school_b} (also in {school_a})")
+
+        # Sc 32: Terms Not in Session
+        # Capped: 0.5% of the district's sections, at most SC_32_MAX, at least 1. Every affected
+        # section is listed in the edge-case report.
+        if ec_active("sc_32") and dist_db["sections"]:
+            sc32_count = min(SC_32_MAX, max(1, round(len(dist_db["sections"]) * 0.005)))
+            for sec in random.sample(dist_db["sections"], k=sc32_count):
+                sec["Term_start"], sec["Term_end"] = f"{start_year + 10}-08-01", f"{start_year + 10}-12-15"
+                ec_report("sc_32", f"Section_id: {sec['Section_id']} (School: {sec['School_id']}, {sec['Term_name']}, Start: {sec['Term_start']})")
 
         # Sc 38: Section with Large Enrollment (50+ students)
         # Pick one existing section and force-enroll 50 students from the same school into it.
