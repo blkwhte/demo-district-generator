@@ -35,7 +35,6 @@ if not Confirm.ask("Apply ALL default settings?", default=False):
         config["PROB_HISPANIC"] = FloatPrompt.ask("Prob. Hispanic/Latino (also drives Spanish home language and ELL)", default=DEFAULTS["PROB_HISPANIC"])
         config["PROB_504"] = FloatPrompt.ask("Prob. 504", default=DEFAULTS["PROB_504"])
         config["PROB_GIFTED"] = FloatPrompt.ask("Prob. Gifted", default=DEFAULTS["PROB_GIFTED"])
-        config["PROB_DISABILITY"] = FloatPrompt.ask("Prob. Disability", default=DEFAULTS["PROB_DISABILITY"])
 
 # --- EDGE CASE SELECTION ---
 console.print("\n[bold magenta]-- Edge Cases --[/bold magenta]")

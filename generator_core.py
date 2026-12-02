@@ -185,7 +185,6 @@ DEFAULTS = {
     "PROB_HISPANIC": 0.19,  # National average ~19% (NCES 2023). Drives Home_language and ELL cascade.
     "PROB_504": 0.05,
     "PROB_GIFTED": 0.08,
-    "PROB_DISABILITY": 0.11,
     "DO_EXTENSIONS": False,
     "DO_CONTACTS": True,
     "DO_RESOURCES": False,
@@ -491,7 +490,8 @@ STATE_MAPPINGS = {"C4a": ("California", "CA"), "T3x": ("Texas", "TX"), "N3y": ("
 STATE_KEYS = list(STATE_MAPPINGS.keys())
 REAL_LOCATIONS = {"CA": [("San Francisco", "941"), ("Los Angeles", "900")], "TX": [("Austin", "787"), ("Dallas", "752")], "NY": [("New York", "100"), ("Brooklyn", "112")], "FL": [("Miami", "331"), ("Orlando", "328")]}
 CLEVER_RACE_VALUES = ["White", "Black or African American", "Asian", "American Indian or Alaska Native", "Native Hawaiian or Other Pacific Islander", "Two or more races", "Unknown"]
-RACE_WEIGHTS = [0.50, 0.15, 0.06, 0.02, 0.01, 0.06, 0.20]
+# Hispanic/Latino is a separate field, so most Hispanic students report a race of White. "Unknown" is rare.
+RACE_WEIGHTS = [0.70, 0.15, 0.06, 0.01, 0.005, 0.055, 0.02]
 LANG_KEYS = ["eng", "spa", "vie", "zho", "ara"]
 
 def get_lang_weights(prob_hispanic):
@@ -513,11 +513,13 @@ def get_lang_weights(prob_hispanic):
 
 # ELL probability matrix — correlated with Home_language and Hispanic_latino
 # Keys: (is_spanish_speaker, is_hispanic)
+# English home language is never ELL (handled in the generator, probability 0). The False rows
+# therefore apply only to the other home languages (Vietnamese, Chinese, Arabic).
 ELL_PROB_MATRIX = {
     (True,  True):  0.68,   # Spanish-speaking Hispanic: highest ELL rate
     (True,  False): 0.45,   # Spanish-speaking non-Hispanic: still likely ELL
-    (False, True):  0.12,   # Hispanic, non-Spanish: some ELL need
-    (False, False): 0.03,   # General population baseline
+    (False, True):  0.40,   # Other non-English language
+    (False, False): 0.40,   # Other non-English language
 }
 
 # ==========================================
@@ -672,8 +674,17 @@ def get_course(subject, grade):
     # Fallback: generic name for unmapped combos (e.g. edge case grades like '-1', '13')
     return f"{subject} - Grade {grade}", f"{subject[:3].upper()}-{str(grade).zfill(2)}", f"{subject} course for grade {grade}."
 
-DISABILITY_MAP = {"AUT": "Autism", "SLD": "Specific learning disability", "SLI": "Speech or language impairment"}
+# IDEA disability categories. Weights approximate national shares among students with an IEP.
+DISABILITY_MAP = {
+    "SLD": "Specific learning disability", "SLI": "Speech or language impairment", "OHI": "Other health impairment",
+    "AUT": "Autism", "DD": "Developmental delay", "ID": "Intellectual disability", "EMN": "Emotional disturbance",
+    "HI": "Hearing impairment", "OI": "Orthopedic impairment", "VI": "Visual impairment",
+    "TBI": "Traumatic brain injury", "MD": "Multiple disabilities", "DB": "Deaf-blindness",
+}
 DISABILITY_CODES = list(DISABILITY_MAP.keys())
+IEP_DISABILITY_WEIGHTS = [32, 19, 15, 11, 7, 5, 4, 1.5, 1, 0.5, 0.5, 2, 0.1]
+# Students with only a 504 plan: mostly health conditions (ADHD, asthma, diabetes) and learning needs.
+PLAN_504_DISABILITY_WEIGHTS = [20, 5, 55, 3, 2, 0, 8, 3, 3, 1, 0, 0, 0]
 
 # ==========================================
 # 3. HELPER FUNCTIONS
@@ -1117,8 +1128,6 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     uname = uname + "superlongusername" * 3
                     ec_report("sc_24", f"Student_id: {stu_id}")
 
-                dis_code = random.choice(DISABILITY_CODES) if random.random() < config["PROB_DISABILITY"] else ""
-
                 # --- Correlated demographics: Hispanic_latino → Home_language → ELL_status ---
                 # Step 1: Determine Hispanic/Latino identity from the slider value
                 is_hispanic = random.random() < config["PROB_HISPANIC"]
@@ -1130,8 +1139,24 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 is_spanish = home_lang == "spa"
 
                 # Step 3: Derive ELL_status from the probability matrix
-                ell_prob = ELL_PROB_MATRIX[(is_spanish, is_hispanic)]
+                ell_prob = 0.0 if home_lang == "eng" else ELL_PROB_MATRIX[(is_spanish, is_hispanic)]
                 ell_val = "Y" if random.random() < ell_prob else "N"
+
+                # Step 4: IEP / 504, then Disability_* derived from them. A student has a disability
+                # exactly when they have an IEP or a 504 plan, so the fields can never contradict.
+                has_iep = random.random() < config["PROB_IEP"]
+                has_504 = random.random() < config["PROB_504"]
+                dis_code = ""
+                if has_iep or has_504:
+                    dis_code = random.choices(DISABILITY_CODES, weights=IEP_DISABILITY_WEIGHTS if has_iep else PLAN_504_DISABILITY_WEIGHTS)[0]
+
+                # Optional extension fields (DO_EXTENSIONS): lockers from middle school up, bus route for ~60%
+                locker, bus = "", ""
+                if config.get("DO_EXTENSIONS"):
+                    if true_grade not in ("KG", "1", "2", "3", "4", "5"):
+                        locker = str(random.randint(100, 2999))
+                    if random.random() < 0.6:
+                        bus = f"Route {random.randint(1, 45)}"
 
                 stu_obj = {
                     "School_id": school_id, "Student_id": stu_id, "Student_number": stu_id, "State_id": f"{state_abbr}-{stu_id}",
@@ -1140,15 +1165,15 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0],
                     "Hispanic_latino": hispanic_val,
                     "Home_language": home_lang,
-                    "IEP_status": "Y" if random.random() < config["PROB_IEP"] else "N",
+                    "IEP_status": "Y" if has_iep else "N",
                     "FRL_status": "Y" if random.random() < config["PROB_FRL"] else "N",
                     "ELL_status": ell_val,
-                    "Section_504_status": "Y" if random.random() < config["PROB_504"] else "N",
+                    "Section_504_status": "Y" if has_504 else "N",
                     "Gifted_status": "Y" if random.random() < config["PROB_GIFTED"] else "N",
                     "Disability_status": "Y" if dis_code else "N",
                     "Disability_type": DISABILITY_MAP.get(dis_code, ""),
                     "Disability_code": dis_code,
-                    "ext.locker_number": "", "ext.bus_route": "",
+                    "ext.locker_number": locker, "ext.bus_route": bus,
                     "Contact_relationship": "", "Contact_type": "", "Contact_name": "",
                     "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""
                 }

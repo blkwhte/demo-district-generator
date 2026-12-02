@@ -104,8 +104,8 @@ The web app automatically zips the entire output directory for download.
 | `Disability_status` | `Y` | `Y` or `N` |
 | `Disability_type` | `Autism` | Only populated when Disability_status = Y |
 | `Disability_code` | `AUT` | `AUT`, `SLD`, or `SLI` |
-| `ext.locker_number` | `` | Populated when DO_EXTENSIONS = True |
-| `ext.bus_route` | `` | Populated when DO_EXTENSIONS = True |
+| `ext.locker_number` | `1482` | Grades 6-12 only. Intentionally empty unless DO_EXTENSIONS = True |
+| `ext.bus_route` | `Route 12` | ~60% of students. Intentionally empty unless DO_EXTENSIONS = True |
 | `Contact_relationship` | `Mother` | Populated when DO_CONTACTS = True |
 | `Contact_type` | `Parent/Guardian` | |
 | `Contact_name` | `Maria Rodriguez` | Shares student's last name |

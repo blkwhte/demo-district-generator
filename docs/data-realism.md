@@ -68,8 +68,13 @@ Derived from a probability matrix keyed on the combination of home language and 
 |---|---|---|
 | Spanish | Yes | 68% |
 | Spanish | No | 45% |
-| Other | Yes | 12% |
-| Other | No | 3% |
+| Vietnamese / Chinese / Arabic | Either | 40% |
+| English | Either | 0% (never ELL) |
+
+**Step 4 — IEP, 504 and disability**
+`IEP_status` and `Section_504_status` are drawn from `PROB_IEP` and `PROB_504`. `Disability_status` is then derived: `Y` exactly when the student has an IEP or a 504 plan, so a student can never have a disability with neither. `Disability_type`/`Disability_code` are drawn from the 13 IDEA categories (specific learning disability 32%, speech/language 19%, other health impairment 15%, autism 11%, ... for IEP students; 504-only students are mostly other health impairment).
+
+**Race:** `Unknown` is ~2% (White 70%, Black 15%, Asian 6%, Two or more 5.5%, AI/AN 1%, NHPI 0.5%). Hispanic/Latino is a separate field, so most Hispanic students report a race of White.
 
 ### Cascade at Different Slider Values
 
