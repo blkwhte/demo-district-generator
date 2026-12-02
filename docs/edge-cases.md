@@ -16,7 +16,7 @@ These work in a standard single-day dataset. They can be combined freely with ea
 |---|---|---|
 | 1 | Teachers in Multiple Schools | A teacher record appears in more than one school within the same district. |
 | 2 | Students in Multiple Schools | A student record appears in more than one school within the same district. |
-| 3 | Admins in Multiple Schools | A staff/admin record appears in more than one school within the same district. |
+| 3 | Admins in Multiple Schools | A staff/admin record appears in more than one school within the same district. The copied row is school 1's principal staff row, so for school 2 `schools.csv` (its own principal) and `staff.csv` (school 1's principal) disagree. This is expected and is noted in the edge-case report. |
 | 4 | Nonsense Section Name | A small number of sections are given a random numeric string as their name. |
 | 5 | Non-unique Section Names | Multiple sections share the generic name "Homeroom". |
 | 6 | Section without Teacher | A small number of sections have no `Teacher_id` assigned. |
@@ -39,8 +39,8 @@ These work in a standard single-day dataset. They can be combined freely with ea
 | 28 | No Username | Some students have an empty `Username` field. |
 | 29 | Student/Teacher Matching SIS ID | A student is given the same SIS ID as an existing teacher. |
 | 32 | Terms Not in Session | A small number of sections are assigned term dates ten years in the future. Capped at 0.5% of a district's sections (min 1, max 25, `SC_32_MAX`); the edge-case report lists every affected section. |
-| 35 | Teacher with No Student Mapping | One teacher is given sections that receive zero enrollments, so no students are associated with them. |
-| 36 | Student Associated with Only One Teacher | One student is enrolled exclusively in sections belonging to a single teacher. |
+| 35 | Teacher assigned to Section without Student Enrollments | One teacher is given sections that receive zero enrollments, so no students are associated with them. |
+| 36 | Student associated with only one Teacher | One student is enrolled exclusively in sections belonging to a single teacher. |
 | 37 | Teachers Spanning Same and Different Schools | Two teachers are duplicated into a second school, creating contrast between single-school and multi-school teachers in the same dataset. |
 | 38 | Section with Large Enrollment (50+ Students) | One section is force-enrolled with 50 students to test handling of oversized rosters. |
 | 39 | Section with Minimal Enrollment (1-2 Students) | One section has its enrollment stripped down to exactly 1-2 students to test near-empty roster handling. |

@@ -17,24 +17,14 @@ with st.sidebar:
     config["ID_MODE"] = st.selectbox("ID Mode", ["alphanumeric", "sequential"], index=0)
     config["OUTPUT_SCHEMA"] = st.selectbox("Schema", ["standard", "anyschool", "both"], index=0)
 
-    # --- ATTENDANCE ---
+    # --- OPTIONAL DATA FILES ---
     st.markdown("---")
     st.header("Optional Data Files")
-    config["DO_ATTENDANCE"] = st.checkbox("Generate Attendance Data", value=DEFAULTS.get("DO_ATTENDANCE", False))
     config["DO_RESOURCES"] = st.checkbox(
         "Generate Resources Data",
         value=DEFAULTS.get("DO_RESOURCES", False),
         help="Generates a resources.csv file for Clever content mapping. Each course in the district is assigned 1-3 synthetic resources (lessons, quizzes, assessments, etc.) with appropriate role assignments (teacher, student, or both). Resources are linked to courses via Course_number."
     )
-
-    if config["DO_ATTENDANCE"]:
-        config["ATT_START_DATE"] = st.date_input("Start Date", value=datetime.date(current_school_start_year(), 9, 1)).strftime("%Y-%m-%d")
-        config["ATT_DAYS"] = st.number_input("Number of Days", min_value=1, max_value=180, value=DEFAULTS.get("ATT_DAYS", 5))
-        config["ATT_MODE"] = st.selectbox("Attendance Mode", options=["Section", "Daily"], index=0)
-    else:
-        config["ATT_START_DATE"] = ""
-        config["ATT_DAYS"] = 5
-        config["ATT_MODE"] = "Section"
 
 col1, col2 = st.columns(2)
 with col1:
@@ -45,7 +35,7 @@ with col1:
 with col2:
     config["SCHOOL_START_YEAR"] = st.text_input("Start Year (YYYY)", value=str(current_school_start_year()), help="Defaults to the current school year, based on today's date.")
     config["NUM_TERMS"] = st.selectbox("Terms per Year", [2, 3, 4], index=0)
-    config["INCLUDE_SUMMER"] = st.checkbox("Include Summer Session?", value=DEFAULTS["INCLUDE_SUMMER"])
+    config["INCLUDE_SUMMER"] = st.checkbox("Include Summer Session?", value=DEFAULTS["INCLUDE_SUMMER"], help="Adds a small summer term: about 35% of teachers teach 1-2 summer sections (math, reading, credit recovery) that only some students attend.")
 
 with st.expander("Demographics Probabilities"):
     config["PROB_FRL"] = st.slider("Free/Reduced Lunch", 0.0, 1.0, DEFAULTS["PROB_FRL"])
