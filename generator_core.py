@@ -1052,7 +1052,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 t_id = make_teacher_id(config["ID_MODE"], base_id_seq, (s_idx * 1000) + t_idx)
                 _tf, _tl = census_full_name()
                 uname, email = generate_email_username(_tf, _tl, current_domain, config["USERNAME_FMT"], _seen_usernames)
-                dist_db["teachers"].append({"School_id": school_id, "Teacher_id": t_id, "Teacher_number": t_id[:8], "State_teacher_id": f"{state_abbr}-{t_id[:8]}", "Teacher_email": email, "Username": uname, "First_name": _tf, "Last_name": _tl, "Title": "Teacher"})
+                dist_db["teachers"].append({"School_id": school_id, "Teacher_id": t_id, "Teacher_number": t_id, "State_teacher_id": f"{state_abbr}-{t_id}", "Teacher_email": email, "Username": uname, "First_name": _tf, "Last_name": _tl, "Title": "Teacher"})
                 school_teacher_ids.append(t_id)
 
             # Sc 18: Teacher without Sections — pop one teacher before section assignment
@@ -1131,7 +1131,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 ell_val = "Y" if random.random() < ell_prob else "N"
 
                 stu_obj = {
-                    "School_id": school_id, "Student_id": stu_id, "Student_number": stu_id[:8], "State_id": f"{state_abbr}-{stu_id[:8]}",
+                    "School_id": school_id, "Student_id": stu_id, "Student_number": stu_id, "State_id": f"{state_abbr}-{stu_id}",
                     "Last_name": l, "First_name": f, "Grade": s_grade, "Gender": random.choice(['M', 'F']),
                     "DOB": generate_dob(s_grade, start_year), "Student_email": email, "Username": uname,
                     "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0],
@@ -1253,7 +1253,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 sc35_t_id = make_teacher_id(config["ID_MODE"], base_id_seq, 88801)
                 _sc35f, _sc35l = census_full_name()
                 sc35_uname, sc35_email = generate_email_username(_sc35f, _sc35l, current_domain, config["USERNAME_FMT"], _seen_usernames)
-                dist_db["teachers"].append({"School_id": school_id, "Teacher_id": sc35_t_id, "Teacher_number": sc35_t_id[:8], "State_teacher_id": f"{state_abbr}-{sc35_t_id[:8]}", "Teacher_email": sc35_email, "Username": sc35_uname, "First_name": _sc35f, "Last_name": _sc35l, "Title": "Teacher"})
+                dist_db["teachers"].append({"School_id": school_id, "Teacher_id": sc35_t_id, "Teacher_number": sc35_t_id, "State_teacher_id": f"{state_abbr}-{sc35_t_id}", "Teacher_email": sc35_email, "Username": sc35_uname, "First_name": _sc35f, "Last_name": _sc35l, "Title": "Teacher"})
                 for p_idx in range(config["SECTIONS_PER_TEACHER_TERM"]):
                     sc35_sec_id = make_section_id(config["ID_MODE"])
                     s_grade = random.choice(grade_list)
@@ -1273,7 +1273,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     sc36_f, sc36_l = census_full_name()
                     sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                     sc36_grade = sc36_teacher_sections[0]["Grade"] if sc36_teacher_sections[0]["Grade"] in grade_list else grade_list[0]
-                    sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id[:8], "State_id": f"{state_abbr}-{sc36_stu_id[:8]}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
+                    sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id, "State_id": f"{state_abbr}-{sc36_stu_id}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
                     dist_db["students"].append(sc36_stu)
                     # Enroll only in this one teacher's sections
                     for sec in sc36_teacher_sections:
