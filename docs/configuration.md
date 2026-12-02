@@ -11,8 +11,8 @@ All settings are available in both the web app (sidebar + expanders) and the CLI
 | `NUM_DISTRICTS` | `1` | Number of districts to generate. Each district gets its own output folder. |
 | `SCHOOLS_PER_DISTRICT` | `5` | Number of schools per district. School types are distributed automatically — see [Data Realism](data-realism.md). |
 | `TEACHERS_PER_SCHOOL` | `"15-30"` | Range string. A random value within the range is picked per school, creating organic variance. |
-| `STUDENTS_PER_SECTION` | `"18-32"` | Range string. Controls how many students are enrolled into each section. |
-| `SECTIONS_PER_TEACHER_TERM` | `5` | How many sections each teacher is assigned per academic term. |
+| `STUDENTS_PER_SECTION` | `"18-32"` | Range string. Target class size for core subjects (elementary a little smaller, PE/Art a little larger); actual sections are clamped to roughly 15-35. Also sizes the student body: about teachers x average size x 0.9 students per school. |
+| `SECTIONS_PER_TEACHER_TERM` | `5` | Number of class periods per term. Every student gets exactly one grade-matched section per period in every term (no double-booking); a teacher teaches at most one section per period. |
 
 ## Academic Calendar
 

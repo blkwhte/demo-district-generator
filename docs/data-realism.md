@@ -112,6 +112,15 @@ At 250 schools, the generator produces approximately 150 Elementary, 50 Middle, 
 
 ---
 
+## Schedule Engine
+
+Sections and enrollments are built from the students, not at random (`plan_period` in `generator_core.py`):
+
+- Each student is enrolled in exactly one section per period (1..`SECTIONS_PER_TEACHER_TERM`) in every term, always in a section of their own grade. No student/term/period double-bookings.
+- A grade's students are split into uneven groups sized by subject and school level (roughly 15-35).
+- Elementary teachers are bound to a single grade. Secondary teachers have a home subject and teach several grades; teachers never teach two sections in the same period.
+- Planted edge cases (sc_13, 17, 25, 35, 36, 38, 39) are applied afterwards on top of this clean baseline.
+
 ## Course Catalog
 
 Sections include three course fields (`Course_name`, `Course_number`, `Course_description`) populated from a built-in catalog of 117 courses keyed on `(subject, grade)`.
