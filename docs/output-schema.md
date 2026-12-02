@@ -143,7 +143,7 @@ The web app automatically zips the entire output directory for download.
 
 ### attendance.csv
 
-Only generated when `DO_ATTENDANCE = True`.
+**Not implemented.** Reserved for future use; the generator does not write attendance rows and the option is hidden in the UI.
 
 | Field | Example | Notes |
 |---|---|---|

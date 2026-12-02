@@ -75,15 +75,21 @@ report("enrollments in a section of another grade", sum(1 for r in E if secmap[r
 slot = collections.Counter()
 terms = collections.defaultdict(set)
 per_term = collections.defaultdict(collections.Counter)
+summer_students = set()
 for r in E:
     s = secmap[r["Section_id"]]
     slot[(r["Student_id"], s["Term_name"], s["Period"])] += 1
+    if s["Term_name"].startswith("Summer"):   # optional overlay: not every student attends
+        summer_students.add(r["Student_id"])
+        continue
     terms[r["Student_id"]].add(s["Term_name"])
     per_term[r["Student_id"]][s["Term_name"]] += 1
 report("student double-booked in same term/period", sum(1 for v in slot.values() if v > 1))
-nterms = len({r["Term_name"] for r in SE})
+nterms = len({r["Term_name"] for r in SE if not r["Term_name"].startswith("Summer")})
 report("students not enrolled in every term", sum(1 for v in terms.values() if len(v) < nterms), 1)
 counts = collections.Counter(c for v in per_term.values() for c in v.values())
+if summer_students:
+    print(f"     summer: {sum(1 for r in SE if r['Term_name'].startswith('Summer'))} sections, {len(summer_students)} of {len(SU)} students ({100*len(summer_students)/len(SU):.0f}%) attend")
 print("     sections-per-student-per-term distribution:", dict(sorted(counts.items())))
 tg = collections.defaultdict(set)
 for r in SE:
@@ -101,8 +107,9 @@ from collections import Counter
 dates = Counter((r["Term_name"], r["Term_start"], r["Term_end"]) for r in SE)
 for k, v in sorted(dates.items()):
     print(f"     {k}: {v} ({100*v/len(SE):.1f}%)")
-# the school year is inferred from the data: the years of the two most common terms
-common_years = {k[1][:4] for k, _ in dates.most_common(2)} | {k[2][:4] for k, _ in dates.most_common(2)}
+# the school year is inferred from the data: the years of the nterms most common terms
+core_terms = [k for k, _ in dates.most_common() if not k[0].startswith('Summer')][:nterms]
+common_years = {k[1][:4] for k in core_terms} | {k[2][:4] for k in core_terms}
 bad_terms = sum(1 for r in SE if r["Term_start"][:4] not in common_years)
 report("sections outside the school year (sc_32 should be rare)", bad_terms, max(1, len(SE)//50))
 

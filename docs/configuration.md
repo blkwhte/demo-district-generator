@@ -19,8 +19,8 @@ All settings are available in both the web app (sidebar + expanders) and the CLI
 | Setting | Default | Description |
 |---|---|---|
 | `SCHOOL_START_YEAR` | `"2025"` | The fall start year. A 2025 value generates terms spanning 2025–2026. |
-| `NUM_TERMS` | `2` | Number of academic terms per year (2 = semesters, 3 = trimesters, 4 = quarters). |
-| `INCLUDE_SUMMER` | `True` | Whether to generate a summer session overlay for ~35% of teachers. |
+| `NUM_TERMS` | `2` | Number of academic terms per year: 2 = semesters (`Sem 1`/`Sem 2`), 3 = trimesters (`Tri 1`-`Tri 3`), 4 = quarters (`Q1`-`Q4`). Every student is enrolled in every term. |
+| `INCLUDE_SUMMER` | `True` | Adds a `Summer <year+1>` term (Jun 1-Jul 30) on top of the core terms. About 35% of teachers each teach 1-2 small summer sections (Summer Math, Summer Reading, plus Summer Credit Recovery in grades 9-12), grade-matched and with 6-14 students each. Only students who sign up attend (roughly 15-20% of a school), so summer is the one term students are not expected to be enrolled in. |
 
 ## Output
 
@@ -52,10 +52,11 @@ These control the probability that any given student has each attribute. All val
 |---|---|---|
 | `DO_CONTACTS` | `True` | Whether to include household contact rows for each student (parent/guardian name, phone, email, relationship). |
 | `DO_EXTENSIONS` | `False` | When `True`, fills `ext.locker_number` (grades 6-12 only) and `ext.bus_route` (~60% of students, `Route 1`-`Route 45`). When `False` both columns are intentionally empty. |
-| `DO_ATTENDANCE` | `False` | Whether to generate an `attendance.csv` file. No file is created when `False`. |
-| `ATT_START_DATE` | `"2025-09-01"` | Start date for attendance records (ISO format). Only used when `DO_ATTENDANCE` is `True`. |
-| `ATT_DAYS` | `5` | Number of school days to generate attendance for. Max 180. |
-| `ATT_MODE` | `"Section"` | `"Section"` for section-based attendance, `"Daily"` for daily attendance. |
+| `DO_ATTENDANCE` | `False` | **Not implemented** (reserved; hidden in the UI). Setting it only creates an empty, header-only `attendance.csv`. |
+| `DO_RESOURCES` | `False` | When `True`, writes `resources.csv`: 1-3 synthetic resources per course, capped at 25 rows per district and sampled across all schools. |
+| `ATT_START_DATE` | `""` (auto) | **Not implemented** (reserved). Would be the attendance start date; empty = Sept 1 of the school start year. |
+| `ATT_DAYS` | `5` | **Not implemented** (reserved). |
+| `ATT_MODE` | `"Section"` | **Not implemented** (reserved). |
 
 ## Edge Cases
 

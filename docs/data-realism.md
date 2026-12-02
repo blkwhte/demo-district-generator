@@ -129,6 +129,7 @@ Sections and enrollments are built from the students, not at random (`plan_perio
 - A grade's students are split into uneven groups sized by subject and school level (roughly 15-35).
 - Elementary teachers are bound to a single grade. Secondary teachers have a home subject and teach several grades; teachers never teach two sections in the same period.
 - Co-teachers (`Teacher_2_id`, `PROB_CO_TEACHER`) are drawn only from teachers with no section that period, from the same grade pool (elementary) or preferably the same subject (secondary), so a co-teacher is never double-booked. Teachers teach about 3.8 of 5 periods, which leaves that pool; the actual co-taught share therefore lands around 10-12% at the default setting of 15% (it is an upper bound, not an exact rate).
+- With `INCLUDE_SUMMER`, a small summer overlay is added: about 35% of teachers teach 1-2 summer sections (6-14 students, grade-matched, no double-booking) using the summer course catalog. Only some students attend summer.
 - Planted edge cases (sc_13, 17, 25, 35, 36, 38, 39) are applied afterwards on top of this clean baseline.
 
 ## Course Catalog
@@ -177,4 +178,4 @@ All alphanumeric IDs use a short entity-type prefix to prevent Excel from misint
 | Section | `sec-xxxxxxxx` | `sec-92617305` | 4.3B |
 | Staff | `stf-xxxxxxx` | `stf-9309bbf` | 268M |
 
-A per-district collision guard (`seen_ids` set with retry loop) ensures zero duplicate IDs regardless of district size.
+A per-district collision guard (`_seen_student_ids` / `_seen_section_ids` sets with a retry loop) ensures zero duplicate student and section IDs regardless of district size. Student and teacher emails and usernames have their own guard (see Email / Username Uniqueness). School, teacher and staff IDs are random but not guarded.

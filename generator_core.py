@@ -14,7 +14,7 @@ fake = Faker('en_US')  # Retained for addresses, phones, dates — NOT names
 # ==========================================
 # Source: US Census Bureau 2010 surname list (public domain)
 # Source: SSA baby name data aggregated 1990-2020 (public domain)
-# Uniform sampling across 690 surnames x 400 first names = 276,000 unique
+# Uniform sampling across 639 surnames x 400 first names = 255,600 unique
 # full-name combinations, with ~15x less repetition than Faker's weighted pool.
 
 _CENSUS_LAST_NAMES = [
@@ -759,13 +759,26 @@ def generate_email_username(first, last, domain, fmt, seen=None):
         digits += 1
 
 def generate_term_schedule(anchor_year_str, num_terms):
-    y_start = int(anchor_year_str)
-    y_end = y_start + 1
-    terms = []
-    if num_terms == 2:
-        terms.append({"Term_name": f"Sem 1 {y_start}", "Term_start": f"{y_start}-08-15", "Term_end": f"{y_start}-12-20"})
-        terms.append({"Term_name": f"Sem 2 {y_end}", "Term_start": f"{y_end}-01-05", "Term_end": f"{y_end}-05-25"})
-    return terms
+    """2 = semesters, 3 = trimesters, 4 = quarters. Dates are anchored to the fall start year."""
+    y = int(anchor_year_str)
+    n = y + 1
+    if num_terms == 3:
+        return [
+            {"Term_name": f"Tri 1 {y}", "Term_start": f"{y}-08-15", "Term_end": f"{y}-11-14"},
+            {"Term_name": f"Tri 2 {y}", "Term_start": f"{y}-11-17", "Term_end": f"{n}-03-06"},
+            {"Term_name": f"Tri 3 {n}", "Term_start": f"{n}-03-09", "Term_end": f"{n}-06-05"},
+        ]
+    if num_terms == 4:
+        return [
+            {"Term_name": f"Q1 {y}", "Term_start": f"{y}-08-15", "Term_end": f"{y}-10-17"},
+            {"Term_name": f"Q2 {y}", "Term_start": f"{y}-10-20", "Term_end": f"{y}-12-20"},
+            {"Term_name": f"Q3 {n}", "Term_start": f"{n}-01-05", "Term_end": f"{n}-03-13"},
+            {"Term_name": f"Q4 {n}", "Term_start": f"{n}-03-16", "Term_end": f"{n}-05-29"},
+        ]
+    return [
+        {"Term_name": f"Sem 1 {y}", "Term_start": f"{y}-08-15", "Term_end": f"{y}-12-20"},
+        {"Term_name": f"Sem 2 {n}", "Term_start": f"{n}-01-05", "Term_end": f"{n}-05-25"},
+    ]
 
 def generate_summer_term(anchor_year_str):
     y_end = int(anchor_year_str) + 1
@@ -797,6 +810,7 @@ def generate_household_contacts(student_last_name):
 ELEMENTARY_GRADES = ["KG", "1", "2", "3", "4", "5"]
 SCHEDULE_SUBJECTS = ['ELA', 'Math', 'Science', 'History', 'PE', 'Art']
 SECTION_MIN, SECTION_MAX = 15, 35
+MAX_RESOURCES = 25   # hard cap on resources.csv rows per district
 SC_32_MAX = 25   # cap on sections planted with out-of-session terms (per district)
 
 def parse_range(val_input, default=(18, 32)):
@@ -1188,6 +1202,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             students_by_grade = {g: [s for s, true_g in school_student_objs if true_g == g] for g in grade_list}
             grade_pools, sec_pool, specialty, elem_grades, sec_grades = build_teacher_pools(school_teacher_ids, students_by_grade)
             teacher_load = {t: 0 for t in school_teacher_ids}
+            teacher_grades = {t: set() for t in school_teacher_ids}   # grades each teacher teaches (for summer)
             for term in CORE_TERMS:
                 for period in range(1, config["SECTIONS_PER_TEACHER_TERM"] + 1):
                     period_plan = plan_period(
@@ -1196,6 +1211,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     idle_teachers = set(school_teacher_ids) - {p[0] for p in period_plan}
                     for assigned_teacher, s_grade, s_subj, members in period_plan:
                         base_grade = s_grade   # sc_21/sc_22 may relabel s_grade below
+                        teacher_grades[assigned_teacher].add(base_grade)
                         t_start, t_end = term["Term_start"], term["Term_end"]
                         sec_id = make_section_id(config["ID_MODE"])
                         while sec_id in _seen_section_ids:
@@ -1241,44 +1257,36 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                         for s in members:
                             dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": s['Student_id']})
 
-            # --- RESOURCE GENERATION ---
-            # Generate 1-3 synthetic resources per unique course taught in this school.
-            # Resources link to courses via Course_number, matching the Clever content
-            # mapping model (resources → courses → sections).
-            if config.get("DO_RESOURCES", False):
-                seen_courses = {}
-                for sec in dist_db["sections"]:
-                    if sec["School_id"] != school_id: continue
-                    key = sec["Course_number"]
-                    if key not in seen_courses:
-                        seen_courses[key] = (sec["Course_name"], sec["Course_number"])
-                MAX_RESOURCES = 25
-                for course_num, (course_name, course_number) in seen_courses.items():
-                    if len(dist_db["resources"]) >= MAX_RESOURCES:
-                        break
-                    num_resources = random.randint(1, 3)
-                    for r_idx in range(num_resources):
-                        if len(dist_db["resources"]) >= MAX_RESOURCES:
-                            break
-                        resource_types = [
-                            ("Lesson", "student"),
-                            ("Quiz", "student"),
-                            ("Assessment", "teacher,student"),
-                            ("Assignment", "student"),
-                            ("Teacher Guide", "teacher"),
-                            ("Practice Set", "student"),
-                            ("Unit Overview", "teacher"),
-                            ("Video", "student"),
-                            ("Reading", "student"),
-                            ("Worksheet", "student"),
-                        ]
-                        r_type, _ = random.choice(resource_types)
-                        r_title = f"{course_name} - {r_type} {r_idx + 1}"
-                        r_id = f"res-{uuid.uuid4().hex[:8]}"
-                        dist_db["resources"].append({
-                            "Resource_id": r_id,
-                            "Title": r_title,
-                        })
+            # --- SUMMER SESSION (INCLUDE_SUMMER) ---
+            # An optional overlay on top of the core terms: ~35% of teachers each teach 1-2 small
+            # summer sections (summer math / reading, plus credit recovery in high school), and only
+            # the students who sign up (6-14 per section, roughly 15-20% of the school) attend. Summer is therefore the one
+            # term students are NOT expected to be enrolled in.
+            if config.get("INCLUDE_SUMMER", False) and school_teacher_ids:
+                summer_term = generate_summer_term(str(start_year))
+                summer_slots = set()   # (Student_id, period): one summer section per student per period
+                n_summer = max(1, round(len(school_teacher_ids) * 0.35))
+                for t_id in random.sample(school_teacher_ids, min(n_summer, len(school_teacher_ids))):
+                    grades_taught = sorted(g for g in teacher_grades[t_id] if students_by_grade.get(g))
+                    if not grades_taught:
+                        continue
+                    for period in range(1, random.choice([1, 1, 1, 2]) + 1):
+                        g = random.choice(grades_taught)
+                        subjects = ["Summer Math", "Summer Reading"] + (["Summer Credit Recovery"] if g in ("9", "10", "11", "12") else [])
+                        subj = random.choice(subjects)
+                        candidates = [st for st in students_by_grade[g] if (st["Student_id"], period) not in summer_slots]
+                        members = random.sample(candidates, min(len(candidates), random.randint(6, 14)))
+                        if not members:
+                            continue
+                        sec_id = make_section_id(config["ID_MODE"])
+                        while sec_id in _seen_section_ids:
+                            sec_id = make_section_id(config["ID_MODE"])
+                        _seen_section_ids.add(sec_id)
+                        _cname, _cnum, _cdesc = get_course(subj, g)
+                        dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": t_id, "Teacher_2_id": "", "Name": f"{g} - {subj}", "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": g, "Subject": subj, "Term_name": summer_term["Term_name"], "Term_start": summer_term["Term_start"], "Term_end": summer_term["Term_end"], "Period": str(period)})
+                        for st in members:
+                            summer_slots.add((st["Student_id"], period))
+                            dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": st["Student_id"]})
 
             # Sc 35: Teacher with No Student Mapping
             # Done once (first school only): add a real teacher whose sections get zero enrollments.
@@ -1316,6 +1324,31 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             if s_idx == 0:
                 dist_db["staff"].insert(0, {"School_id": school_id, "Staff_id": make_staff_id(config["ID_MODE"], base_id_seq, 99999), "Staff_email": f"admin@{current_domain}", "First_name": "System", "Last_name": "Admin", "Department": "Central", "Title": "Admin"})
 
+        # --- RESOURCE GENERATION (district-wide) ---
+        # 1-3 synthetic resources per course, capped at MAX_RESOURCES for the district. Courses are
+        # sampled at random from every school, so the cap is spread across the district rather than
+        # filled by the first school. (Resources link to courses via Course_number, matching the
+        # Clever content mapping model: resources -> courses -> sections.)
+        if config.get("DO_RESOURCES", False):
+            courses = {}
+            for sec in dist_db["sections"]:
+                if sec["Grade"] in ELEMENTARY_GRADES or sec["Grade"] in {str(g) for g in range(6, 13)}:
+                    courses.setdefault(sec["Course_number"], sec["Course_name"])
+            course_items = list(courses.items())
+            random.shuffle(course_items)
+            resource_types = ["Lesson", "Quiz", "Assessment", "Assignment", "Teacher Guide",
+                              "Practice Set", "Unit Overview", "Video", "Reading", "Worksheet"]
+            for course_number, course_name in course_items:
+                for r_idx in range(random.randint(1, 3)):
+                    if len(dist_db["resources"]) >= MAX_RESOURCES:
+                        break
+                    dist_db["resources"].append({
+                        "Resource_id": f"res-{uuid.uuid4().hex[:8]}",
+                        "Title": f"{course_name} - {random.choice(resource_types)} {r_idx + 1}",
+                    })
+                if len(dist_db["resources"]) >= MAX_RESOURCES:
+                    break
+
         # --- MULTI-SCHOOL STATIC EDGE CASES ---
         if len(dist_db["schools"]) > 1:
             school_a, school_b = dist_db["schools"][0]["School_id"], dist_db["schools"][1]["School_id"]
@@ -1337,7 +1370,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 scen_03_staff = next((st for st in dist_db["staff"] if st["School_id"] == school_a and st["Title"] != "Admin"), None)
                 if scen_03_staff:
                     st_copy = scen_03_staff.copy(); st_copy["School_id"] = school_b; dist_db["staff"].append(st_copy)
-                    ec_report("sc_03", f"Staff_id: {st_copy['Staff_id']}")
+                    ec_report("sc_03", f"Staff_id: {st_copy['Staff_id']} (a copy of school {school_a}'s staff row, added to school {school_b}; if it is the principal, schools.csv and staff.csv disagree on school {school_b}'s principal. Expected.)")
 
             scen_13_section = next((sec for sec in dist_db["sections"] if sec["School_id"] == school_b), None)
             if ec_active("sc_13"):
