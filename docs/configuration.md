@@ -56,7 +56,7 @@ These control the probability that any given student has each attribute. All val
 | `DO_RESOURCES` | `False` | When `True`, writes `resources.csv`: 1-3 synthetic resources per course, capped at 25 rows per district and sampled across all schools. |
 | `ATT_START_DATE` | `""` (auto) | First day of the attendance window (`YYYY-MM-DD`). Empty = the most recent `ATT_DAYS` school days up to today (or the end of the last term if the year is over; before the first day of school, the first `ATT_DAYS` school days). If set, attendance covers the next `ATT_DAYS` school days from that date. School days are Mon-Fri inside a term. Clever keeps attendance for 6 months after `attendance_date`, so keep the window recent. |
 | `ATT_DAYS` | `5` | Number of school days of attendance to generate. Small by default on purpose. |
-| `ATT_MODE` | `"Section"` | `"Section"` = one row per student per section per day; `"Daily"` = one row per student per day; `"Both"` = both. Output is capped at 250,000 rows per district (`MAX_ATTENDANCE_ROWS`), split across schools; once a school hits its share, remaining students get no attendance. |
+| `ATT_MODE` | `"Section"` | `"Section"` = one row per student per section per day; `"Daily"` = one row per student per day; `"Both"` = both. Output is capped at 250,000 rows per district (`MAX_ATTENDANCE_ROWS`), split evenly across schools; once a school hits its share, remaining students get no attendance. |
 
 ## Edge Cases
 
