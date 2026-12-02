@@ -58,8 +58,8 @@ The web app automatically zips the entire output directory for download.
 |---|---|---|
 | `School_id` | `sch-a3f9b2` | Foreign key to schools |
 | `Teacher_id` | `tch-9b4f1a2` | Prefixed alphanumeric or sequential |
-| `Teacher_number` | `tch-9b4f` | First 8 chars of Teacher_id |
-| `State_teacher_id` | `CA-tch-9b4f` | State prefix + Teacher_number |
+| `Teacher_number` | `tch-9b4f2a1` | Full Teacher_id (prefix kept so Excel never reads the hex as scientific notation) |
+| `State_teacher_id` | `CA-tch-9b4f2a1` | State prefix + Teacher_number |
 | `Teacher_email` | `james.wilson42@...` | Derived from First/Last name |
 | `Username` | `james.wilson42` | Derived from First/Last name |
 | `First_name` | `James` | Census name pool |
@@ -84,8 +84,8 @@ The web app automatically zips the entire output directory for download.
 |---|---|---|
 | `School_id` | `sch-a3f9b2` | |
 | `Student_id` | `stu-c2e841` | Prefixed alphanumeric, collision-safe |
-| `Student_number` | `stu-c2e8` | First 8 chars of Student_id |
-| `State_id` | `CA-stu-c2e8` | State prefix + Student_number |
+| `Student_number` | `stu-c2e8a1` | Full Student_id (prefix kept so Excel never reads the hex as scientific notation) |
+| `State_id` | `CA-stu-c2e8a1` | State prefix + Student_number |
 | `Last_name` | `Rodriguez` | Census name pool |
 | `First_name` | `Sofia` | Census name pool |
 | `Grade` | `7` | Grade level (`KG`, `1`–`12`) |
