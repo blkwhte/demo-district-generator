@@ -89,6 +89,11 @@ tg = collections.defaultdict(set)
 for r in SE:
     tg[r["Teacher_id"]].add(r["Grade"])
 elem = [t for t, g in tg.items() if g <= set(order[:6])]
+busy = {(r["Teacher_id"], r["Term_name"], r["Period"]) for r in SE}
+co = [r for r in SE if r["Teacher_2_id"]]
+report("co-teachers also teaching another section in the same term/period", sum(1 for r in co if (r["Teacher_2_id"], r["Term_name"], r["Period"]) in busy))
+co_slots = collections.Counter((r["Teacher_2_id"], r["Term_name"], r["Period"]) for r in co)
+report("co-teachers co-teaching two sections in the same term/period", sum(1 for v in co_slots.values() if v > 1))
 print(f"     teachers teaching >1 grade: {sum(1 for g in tg.values() if len(g) > 1)} of {len(tg)}")
 
 print("== Terms")
@@ -102,7 +107,7 @@ bad_terms = sum(1 for r in SE if r["Term_start"][:4] not in common_years)
 report("sections outside the school year (sc_32 should be rare)", bad_terms, max(1, len(SE)//50))
 
 print("== Attribute consistency")
-print(f"     co-taught share (expect ~PROB_CO_TEACHER, default 15%): {100*sum(1 for r in SE if r['Teacher_2_id'])/len(SE):.1f}%")
+print(f"     co-taught share (at most PROB_CO_TEACHER, default 15%; limited by free teachers): {100*sum(1 for r in SE if r['Teacher_2_id'])/len(SE):.1f}%")
 report("ELL=Y with Home_language=eng", sum(1 for r in SU if r["ELL_status"] == "Y" and r["Home_language"] == "eng"))
 report("Disability=Y but IEP=N and 504=N", sum(1 for r in SU if r["Disability_status"] == "Y" and r["IEP_status"] == "N" and r["Section_504_status"] == "N"))
 for col in ("ext.locker_number", "ext.bus_route"):
