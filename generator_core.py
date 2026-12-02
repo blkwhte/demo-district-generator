@@ -3,7 +3,8 @@ import random
 import uuid
 import datetime
 import re
-import pandas as pd
+import csv
+import gc
 from faker import Faker
 
 
@@ -929,6 +930,96 @@ def plan_period(period, grade_order, students_by_grade, grade_pools, sec_pool, s
     return plan
 
 # ==========================================
+# 3b-2. CSV HEADERS + COMPACT ROWS (memory)
+# ==========================================
+CSV_HEADERS = {
+    "schools": ["School_id", "School_name", "School_number", "Low_grade", "High_grade", "Principal", "Principal_email", "School_address", "School_city", "School_state", "School_zip", "School_phone"],
+    "teachers": ["School_id", "Teacher_id", "Teacher_number", "State_teacher_id", "Teacher_email", "Username", "First_name", "Last_name", "Title"],
+    "staff": ["School_id", "Staff_id", "Staff_email", "First_name", "Last_name", "Department", "Title"],
+    "students": ["School_id", "Student_id", "Student_number", "State_id", "Last_name", "First_name", "Grade", "Gender", "DOB", "Student_email", "Username", "Race", "Hispanic_latino", "Home_language", "IEP_status", "FRL_status", "ELL_status", "Section_504_status", "Gifted_status", "Disability_status", "Disability_type", "Disability_code", "ext.locker_number", "ext.bus_route", "Contact_relationship", "Contact_type", "Contact_name", "Contact_phone", "Contact_phone_type", "Contact_email", "Contact_sis_id"],
+    "sections": ["School_id", "Section_id", "Teacher_id", "Teacher_2_id", "Name", "Course_name", "Course_number", "Course_description", "Grade", "Subject", "Term_name", "Term_start", "Term_end", "Period"],
+    "enrollments": ["School_id", "Section_id", "Student_id"],
+    "attendance": ["Student_id", "School_id", "Section_id", "Attendance_date", "Attendance_type", "Attendance_status", "Excuse_code", "Attendance_id"],   # Clever attendance.csv column order
+    "resources": ["Resource_id", "Title"],
+    "users": ["School_name", "User_type", "User_id", "First_name", "Last_name", "Email", "Username", "Grade", "DOB"],
+    "anyschool_sections": ["School_name", "Section_id", "User_id", "Teacher_id", "School_number", "Subject", "Period", "Section_name"],
+}
+
+def make_row_class(name, fields):
+    """A fixed-field record that behaves like a dict (row["Col"], row["Col"] = v, get, copy, update,
+    keys/items, {**row}) but stores its values in __slots__. A 250-school district holds ~2.9M
+    enrollments, ~280k students and 250k attendance rows in memory; as plain dicts they cost
+    ~1.3 GB, as slotted rows about a third of that. Unknown keys raise KeyError, as a typo would.
+    Column names that are not identifiers (ext.bus_route) are stored under a sanitized slot name."""
+    fields = tuple(fields)
+    slot_of = {f: "f_" + re.sub(r"\W", "_", f) for f in fields}
+    slots = tuple(slot_of[f] for f in fields)
+
+    class Row:
+        __slots__ = slots
+        FIELDS = fields
+
+        def __init__(self, data=None, **kw):
+            for sl in slots:
+                setattr(self, sl, "")
+            if data is not None:
+                self.update(data)
+            if kw:
+                self.update(kw)
+
+        @classmethod
+        def of(cls, *values):
+            """Fast path: every field, in column order."""
+            row = cls.__new__(cls)
+            for sl, v in zip(slots, values):
+                setattr(row, sl, v)
+            return row
+
+        def __getitem__(self, key):
+            try:
+                return getattr(self, slot_of[key])
+            except KeyError:
+                raise KeyError(key) from None
+
+        def __setitem__(self, key, value):
+            try:
+                setattr(self, slot_of[key], value)
+            except KeyError:
+                raise KeyError(key) from None
+
+        def __contains__(self, key): return key in slot_of
+        def __iter__(self): return iter(fields)
+        def __len__(self): return len(fields)
+        def keys(self): return fields
+        def values(self): return [getattr(self, sl) for sl in slots]
+        def items(self): return [(f, getattr(self, slot_of[f])) for f in fields]
+        def get(self, key, default=None): return getattr(self, slot_of[key]) if key in slot_of else default
+        def copy(self): return type(self)(self)
+
+        def update(self, other):
+            for k, v in (other.items() if hasattr(other, "items") else other):
+                self[k] = v
+
+        def __repr__(self): return f"{name}({dict(self.items())})"
+
+    Row.__name__ = Row.__qualname__ = name
+    return Row
+
+StudentRow = make_row_class("StudentRow", CSV_HEADERS["students"])
+EnrollmentRow = make_row_class("EnrollmentRow", CSV_HEADERS["enrollments"])
+AttendanceRow = make_row_class("AttendanceRow", CSV_HEADERS["attendance"])
+
+def release_memory():
+    """Hand freed memory back to the OS (best effort). CPython keeps freed arenas around, so a
+    long-lived process like the Streamlit app would otherwise stay at its peak after a big run."""
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)   # glibc only; harmless to skip elsewhere
+    except Exception:
+        pass
+
+# ==========================================
 # 3c. ATTENDANCE (optional attendance.csv)
 # ==========================================
 # Clever attendance.csv: Student_id, School_id, Section_id, Attendance_date (YYYY-MM-DD),
@@ -993,8 +1084,7 @@ def generate_attendance(config, dist_db, terms, today=None):
         while att_id in seen_ids:
             att_id = f"att-{uuid.uuid4().hex[:12]}"
         seen_ids.add(att_id)
-        rows.append({"Student_id": student_id, "School_id": school_id, "Section_id": section_id, "Attendance_date": d,
-                     "Attendance_type": a_type, "Attendance_status": status, "Excuse_code": code, "Attendance_id": att_id})
+        rows.append(AttendanceRow.of(student_id, school_id, section_id, d, a_type, status, code, att_id))
 
     for school_id, by_student in by_school.items():
         student_ids = list(by_student)
@@ -1026,14 +1116,14 @@ def generate_attendance(config, dist_db, terms, today=None):
     return rows
 
 def current_attendance(db):
-    """Attendance rows that still match the current students/sections (3-day mutations can remove or
-    move them). School_id follows the section (section rows) or the student's current school(s)
-    (daily rows; a student planted in two schools keeps a row for each). Keys stay unique."""
+    """Attendance rows (a generator) that still match the current students/sections (3-day mutations
+    can remove or move them). School_id follows the section (section rows) or the student's current
+    school(s) (daily rows; a student planted in two schools keeps a row for each). Keys stay unique."""
     sec_school = {sec["Section_id"]: sec["School_id"] for sec in db["sections"]}
     stu_schools = {}
     for st in db["students"]:
         stu_schools.setdefault(st["Student_id"], set()).add(st["School_id"])
-    out, seen = [], set()
+    seen = set()
     for a in db["attendance"]:
         schools = stu_schools.get(a["Student_id"])
         if not schools or (a["Section_id"] and a["Section_id"] not in sec_school):
@@ -1046,67 +1136,56 @@ def current_attendance(db):
         if key in seen:
             continue
         seen.add(key)
-        out.append({**a, "School_id": school})
-    return out
+        yield AttendanceRow.of(a["Student_id"], school, a["Section_id"], a["Attendance_date"], a["Attendance_type"],
+                               a["Attendance_status"], a["Excuse_code"], a["Attendance_id"])
 
 def init_files(out_dir, schema, do_attendance=False, do_resources=False):
-    HEADERS = {
-        "schools": ["School_id", "School_name", "School_number", "Low_grade", "High_grade", "Principal", "Principal_email", "School_address", "School_city", "School_state", "School_zip", "School_phone"],
-        "teachers": ["School_id", "Teacher_id", "Teacher_number", "State_teacher_id", "Teacher_email", "Username", "First_name", "Last_name", "Title"],
-        "staff": ["School_id", "Staff_id", "Staff_email", "First_name", "Last_name", "Department", "Title"],
-        "students": ["School_id", "Student_id", "Student_number", "State_id", "Last_name", "First_name", "Grade", "Gender", "DOB", "Student_email", "Username", "Race", "Hispanic_latino", "Home_language", "IEP_status", "FRL_status", "ELL_status", "Section_504_status", "Gifted_status", "Disability_status", "Disability_type", "Disability_code", "ext.locker_number", "ext.bus_route", "Contact_relationship", "Contact_type", "Contact_name", "Contact_phone", "Contact_phone_type", "Contact_email", "Contact_sis_id"],
-        "sections": ["School_id", "Section_id", "Teacher_id", "Teacher_2_id", "Name", "Course_name", "Course_number", "Course_description", "Grade", "Subject", "Term_name", "Term_start", "Term_end", "Period"],
-        "enrollments": ["School_id", "Section_id", "Student_id"],
-        "attendance": ["Student_id", "School_id", "Section_id", "Attendance_date", "Attendance_type", "Attendance_status", "Excuse_code", "Attendance_id"],   # Clever attendance.csv column order
-        "resources": ["Resource_id", "Title"],
-        "users": ["School_name", "User_type", "User_id", "First_name", "Last_name", "Email", "Username", "Grade", "DOB"],
-        "anyschool_sections": ["School_name", "Section_id", "User_id", "Teacher_id", "School_number", "Subject", "Period", "Section_name"]
-    }
+    """Create the CSV files with just their header row; rows are streamed in afterwards."""
     paths = {}
+    def start(key, path):
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh, lineterminator="\n").writerow(CSV_HEADERS[key])
+        return path
     if schema in ["standard", "both"]:
         std_dir = os.path.join(out_dir, "standard")
         os.makedirs(std_dir, exist_ok=True)
         for k in ["schools", "teachers", "staff", "students", "sections", "enrollments"]:
-            p = os.path.join(std_dir, f"{k}.csv")
-            pd.DataFrame(columns=HEADERS[k]).to_csv(p, index=False)
-            paths[f"std_{k}"] = p
+            paths[f"std_{k}"] = start(k, os.path.join(std_dir, f"{k}.csv"))
         if do_attendance:
-            p = os.path.join(std_dir, "attendance.csv")
-            pd.DataFrame(columns=HEADERS["attendance"]).to_csv(p, index=False)
-            paths["std_attendance"] = p
+            paths["std_attendance"] = start("attendance", os.path.join(std_dir, "attendance.csv"))
         if do_resources:
-            p = os.path.join(std_dir, "resources.csv")
-            pd.DataFrame(columns=HEADERS["resources"]).to_csv(p, index=False)
-            paths["std_resources"] = p
+            paths["std_resources"] = start("resources", os.path.join(std_dir, "resources.csv"))
 
     if schema in ["anyschool", "both"]:
         as_dir = os.path.join(out_dir, "anyschool")
         os.makedirs(as_dir, exist_ok=True)
-        paths["as_users"] = os.path.join(as_dir, "users.csv")
-        paths["as_sections"] = os.path.join(as_dir, "sections.csv")
-        pd.DataFrame(columns=HEADERS["users"]).to_csv(paths["as_users"], index=False)
-        pd.DataFrame(columns=HEADERS["anyschool_sections"]).to_csv(paths["as_sections"], index=False)
+        paths["as_users"] = start("users", os.path.join(as_dir, "users.csv"))
+        paths["as_sections"] = start("anyschool_sections", os.path.join(as_dir, "sections.csv"))
     return paths
 
-def append_data(data, filepath):
-    if data: pd.DataFrame(data).to_csv(filepath, mode='a', header=False, index=False)
+def append_data(rows, filepath, header_key):
+    """Stream `rows` (any iterable of dicts / compact rows) to the CSV, columns in CSV_HEADERS order.
+    Nothing is copied into a DataFrame, so memory stays flat however many rows there are."""
+    cols = CSV_HEADERS[header_key]
+    with open(filepath, "a", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh, lineterminator="\n")
+        for r in rows:
+            writer.writerow([r.get(c, "") for c in cols])
 
-def transform_to_anyschool(students, teachers, staff, sections, enrollments, schools):
-    school_map = {s['School_id']: {'name': s['School_name'], 'number': s['School_number']} for s in schools}
+def anyschool_users(students, teachers, staff, schools):
+    """AnySchool users.csv rows (a generator): one per student (first row per Student_id), teacher and staff."""
+    school_map = {s['School_id']: s['School_name'] for s in schools}
     def fmt_date(d):
         try: return datetime.datetime.strptime(d, "%Y-%m-%d").strftime("%m/%d/%Y")
         except: return d
 
     GRADE_MAP = {"KG": "Kindergarten", "PK": "PreKindergarten"}
-    SUBJECT_MAP = {"Math": "math", "Science": "science", "ELA": "english/language arts", "History": "social studies", "Art": "arts and music", "PE": "pe and health", "Summer Math": "math", "Summer Reading": "english/language arts", "Summer Credit Recovery": "other"}
-
-    users_out, sections_out = [], []
     seen_students = set()
     for s in students:
         if s['Student_id'] in seen_students: continue
         seen_students.add(s['Student_id'])
-        users_out.append({
-            "School_name": school_map[s['School_id']]['name'],
+        yield {
+            "School_name": school_map[s['School_id']],
             "User_type": "student",
             "User_id": s['Student_id'],
             "First_name": s['First_name'],
@@ -1115,16 +1194,19 @@ def transform_to_anyschool(students, teachers, staff, sections, enrollments, sch
             "Username": s.get('Username', ''),
             "Grade": GRADE_MAP.get(str(s['Grade']), str(s['Grade'])),
             "DOB": fmt_date(s['DOB'])
-        })
+        }
+    for t in teachers: yield {"School_name": school_map[t['School_id']], "User_type": "teacher", "User_id": t['Teacher_id'], "First_name": t['First_name'], "Last_name": t['Last_name'], "Email": t['Teacher_email'], "Username": t.get('Username', ''), "Grade": "", "DOB": ""}
+    for st in staff: yield {"School_name": school_map[st['School_id']], "User_type": "staff", "User_id": st['Staff_id'], "First_name": st['First_name'], "Last_name": st['Last_name'], "Email": st['Staff_email'], "Username": st.get('Staff_email', '').split('@')[0], "Grade": "", "DOB": ""}
 
-    for t in teachers: users_out.append({"School_name": school_map[t['School_id']]['name'], "User_type": "teacher", "User_id": t['Teacher_id'], "First_name": t['First_name'], "Last_name": t['Last_name'], "Email": t['Teacher_email'], "Username": t.get('Username', ''), "Grade": "", "DOB": ""})
-    for st in staff: users_out.append({"School_name": school_map[st['School_id']]['name'], "User_type": "staff", "User_id": st['Staff_id'], "First_name": st['First_name'], "Last_name": st['Last_name'], "Email": st['Staff_email'], "Username": st.get('Staff_email', '').split('@')[0], "Grade": "", "DOB": ""})
-
+def anyschool_sections(sections, enrollments, schools):
+    """AnySchool sections.csv rows (a generator): one per enrollment, carrying the section's details."""
+    school_map = {s['School_id']: {'name': s['School_name'], 'number': s['School_number']} for s in schools}
+    SUBJECT_MAP = {"Math": "math", "Science": "science", "ELA": "english/language arts", "History": "social studies", "Art": "arts and music", "PE": "pe and health", "Summer Math": "math", "Summer Reading": "english/language arts", "Summer Credit Recovery": "other"}
     sec_lookup = {x['Section_id']: x for x in sections}
     for e in enrollments:
         sd = sec_lookup.get(e['Section_id'])
         if sd:
-            sections_out.append({
+            yield {
                 "School_name": school_map[e['School_id']]['name'],
                 "Section_id": e['Section_id'],
                 "User_id": e['Student_id'],
@@ -1133,24 +1215,22 @@ def transform_to_anyschool(students, teachers, staff, sections, enrollments, sch
                 "Subject": SUBJECT_MAP.get(sd['Subject'], "other"),
                 "Period": sd.get('Period', "1"),
                 "Section_name": sd['Name']
-            })
-    return users_out, sections_out
+            }
 
 def export_district_state(config, base_dir, dist_name, folder_suffix, db):
     out_dir = os.path.join(base_dir, f"{dist_name}_{folder_suffix}")
     os.makedirs(out_dir, exist_ok=True)
     file_paths = init_files(out_dir, config["OUTPUT_SCHEMA"], do_attendance=config.get("DO_ATTENDANCE", False), do_resources=config.get("DO_RESOURCES", False))
     if "std_schools" in file_paths:
-        for data, key in [(db["schools"], "std_schools"), (db["teachers"], "std_teachers"), (db["staff"], "std_staff"), (db["students"], "std_students"), (db["sections"], "std_sections"), (db["enrollments"], "std_enrollments")]:
-            append_data(data, file_paths[key])
+        for key in ["schools", "teachers", "staff", "students", "sections", "enrollments"]:
+            append_data(db[key], file_paths[f"std_{key}"], key)
         if config.get("DO_ATTENDANCE", False) and "std_attendance" in file_paths:
-            append_data(current_attendance(db), file_paths["std_attendance"])
+            append_data(current_attendance(db), file_paths["std_attendance"], "attendance")
         if config.get("DO_RESOURCES", False) and "std_resources" in file_paths:
-            append_data(db["resources"], file_paths["std_resources"])
+            append_data(db["resources"], file_paths["std_resources"], "resources")
     if "as_users" in file_paths:
-        u_chunk, s_chunk = transform_to_anyschool(db["students"], db["teachers"], db["staff"], db["sections"], db["enrollments"], db["schools"])
-        append_data(u_chunk, file_paths["as_users"])
-        append_data(s_chunk, file_paths["as_sections"])
+        append_data(anyschool_users(db["students"], db["teachers"], db["staff"], db["schools"]), file_paths["as_users"], "users")
+        append_data(anyschool_sections(db["sections"], db["enrollments"], db["schools"]), file_paths["as_sections"], "anyschool_sections")
 
 # ==========================================
 # 4. MAIN GENERATION ENGINE
@@ -1299,7 +1379,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     if random.random() < 0.6:
                         bus = f"Route {random.randint(1, 45)}"
 
-                stu_obj = {
+                stu_obj = StudentRow({
                     "School_id": school_id, "Student_id": stu_id, "Student_number": stu_id, "State_id": f"{state_abbr}-{stu_id}",
                     "Last_name": l, "First_name": f, "Grade": s_grade, "Gender": random.choice(['M', 'F']),
                     "DOB": generate_dob(s_grade, start_year), "Student_email": email, "Username": uname,
@@ -1317,7 +1397,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     "ext.locker_number": locker, "ext.bus_route": bus,
                     "Contact_relationship": "", "Contact_type": "", "Contact_name": "",
                     "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""
-                }
+                })
                 school_student_objs.append((stu_obj, true_grade))
                 if config["DO_CONTACTS"]:
                     for c in generate_household_contacts(l):
@@ -1382,7 +1462,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                                 idle_teachers.discard(co_teacher_id)
                         dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": assigned_teacher, "Teacher_2_id": co_teacher_id, "Name": sec_name, "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": s_grade, "Subject": s_subj, "Term_name": term["Term_name"], "Term_start": t_start, "Term_end": t_end, "Period": str(period)})
                         for s in members:
-                            dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": s['Student_id']})
+                            dist_db["enrollments"].append(EnrollmentRow.of(school_id, sec_id, s['Student_id']))
 
             # --- SUMMER SESSION (INCLUDE_SUMMER) ---
             # An optional overlay on top of the core terms: ~35% of teachers each teach 1-2 small
@@ -1413,7 +1493,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                         dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": t_id, "Teacher_2_id": "", "Name": f"{g} - {subj}", "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": g, "Subject": subj, "Term_name": summer_term["Term_name"], "Term_start": summer_term["Term_start"], "Term_end": summer_term["Term_end"], "Period": str(period)})
                         for st in members:
                             summer_slots.add((st["Student_id"], period))
-                            dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": st["Student_id"]})
+                            dist_db["enrollments"].append(EnrollmentRow.of(school_id, sec_id, st["Student_id"]))
 
             # Sc 35: Teacher with No Student Mapping
             # Done once (first school only): add a real teacher whose sections get zero enrollments.
@@ -1441,11 +1521,11 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     sc36_f, sc36_l = census_full_name()
                     sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"], _seen_usernames)
                     sc36_grade = sc36_teacher_sections[0]["Grade"] if sc36_teacher_sections[0]["Grade"] in grade_list else grade_list[0]
-                    sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id, "State_id": f"{state_abbr}-{sc36_stu_id}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
+                    sc36_stu = StudentRow({"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id, "State_id": f"{state_abbr}-{sc36_stu_id}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""})
                     dist_db["students"].append(sc36_stu)
                     # Enroll only in this one teacher's sections
                     for sec in sc36_teacher_sections:
-                        dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec["Section_id"], "Student_id": sc36_stu_id})
+                        dist_db["enrollments"].append(EnrollmentRow.of(school_id, sec["Section_id"], sc36_stu_id))
                     ec_report("sc_36", f"Student_id: {sc36_stu_id} enrolled only in sections of Teacher_id: {sc36_teacher_id} ({len(sc36_teacher_sections)} sections)")
 
             if s_idx == 0:
@@ -1504,7 +1584,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 exclude_id = scen_02_student.get("Student_id") if scen_02_student else None
                 scen_13_student = next((s for s in dist_db["students"] if s["School_id"] == school_a and s["Student_id"] != exclude_id), None)
                 if scen_13_student and scen_13_section:
-                    dist_db["enrollments"].append({"School_id": school_b, "Section_id": scen_13_section["Section_id"], "Student_id": scen_13_student["Student_id"]})
+                    dist_db["enrollments"].append(EnrollmentRow.of(school_b, scen_13_section["Section_id"], scen_13_student["Student_id"]))
                     ec_report("sc_13", f"Student_id: {scen_13_student['Student_id']} into Section: {scen_13_section['Section_id']}")
 
             if ec_active("sc_14"):
@@ -1552,7 +1632,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             added = 0
             for s in sc38_targets:
                 if s["Student_id"] not in existing_enrolled:
-                    dist_db["enrollments"].append({"School_id": sc38_school_id, "Section_id": sc38_section["Section_id"], "Student_id": s["Student_id"]})
+                    dist_db["enrollments"].append(EnrollmentRow.of(sc38_school_id, sc38_section["Section_id"], s["Student_id"]))
                     added += 1
             final_count = len([e for e in dist_db["enrollments"] if e["Section_id"] == sc38_section["Section_id"]])
             ec_report("sc_38", f"Section_id: {sc38_section['Section_id']} inflated to {final_count} enrollments")
@@ -1578,7 +1658,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
             # never re-enroll the sc_17 student (sc_02 can make the last student a copy of student 0)
             scen_25_student = next(st for st in reversed(dist_db["students"]) if st["Student_id"] != scen_17_student)
             scen_25_section = dist_db["sections"][0]
-            dist_db["enrollments"].append({"School_id": scen_25_section["School_id"], "Section_id": scen_25_section["Section_id"], "Student_id": scen_25_student["Student_id"]})
+            dist_db["enrollments"].append(EnrollmentRow.of(scen_25_section["School_id"], scen_25_section["Section_id"], scen_25_student["Student_id"]))
             ec_report("sc_25", f"Student: {scen_25_student['Student_id']} forced into Section: {scen_25_section['Section_id']}")
 
         # --- ATTENDANCE (optional) ---
@@ -1689,4 +1769,6 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                         for item in ids: f.write(f"  - {item}\n")
                         f.write("\n")
 
+        del dist_db   # this district is fully written to disk; let go of it before the next one (or the zip step)
+        release_memory()
         if progress_callback: progress_callback((i + 1) / config["NUM_DISTRICTS"])
