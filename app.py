@@ -105,9 +105,14 @@ if selected_edge_cases:
     st.success(f"{len(selected_edge_cases)} edge case scenario(s) selected" + (" · 3-day output enabled" if needs_3day else ""))
 
 # --- EXECUTION ---
+base_output_dir = 'district_data_output'
+zip_path = f"{base_output_dir}.zip"
+
 if st.button("Generate Data", type="primary"):
-    base_output_dir = 'district_data_output'
+    # Only the finished zip is kept on disk; clear out any previous run first.
     if os.path.exists(base_output_dir): shutil.rmtree(base_output_dir)
+    if os.path.exists(zip_path): os.remove(zip_path)
+    st.session_state.pop("zip_ready", None)
 
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -117,8 +122,16 @@ if st.button("Generate Data", type="primary"):
 
     run_generation(config, base_output_dir, status_callback=update_status, progress_callback=update_progress)
 
-    status_text.success("Generation Complete! Creating Archive...")
+    status_text.text("Generation complete. Creating archive...")
     shutil.make_archive(base_output_dir, 'zip', base_output_dir)
+    shutil.rmtree(base_output_dir)   # the zip is all that is served; don't keep a second copy on disk
+    st.session_state["zip_ready"] = True
+    status_text.success("Generation complete.")
 
-    with open(f"{base_output_dir}.zip", "rb") as fp:
-        st.download_button(label="Download Data (ZIP)", data=fp, file_name="district_data_output.zip", mime="application/zip")
+# The button lives outside the Generate block and the zip is remembered in session_state, so the page
+# keeps the download after a rerun (Streamlit reruns the script on every widget interaction).
+if st.session_state.get("zip_ready") and os.path.exists(zip_path):
+    st.caption(f"Archive ready: {os.path.getsize(zip_path) / 1e6:,.0f} MB")
+    with open(zip_path, "rb") as fp:
+        st.download_button(label="Download Data (ZIP)", data=fp, file_name="district_data_output.zip",
+                           mime="application/zip", on_click="ignore")

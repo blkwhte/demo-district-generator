@@ -179,3 +179,16 @@ All alphanumeric IDs use a short entity-type prefix to prevent Excel from misint
 | Staff | `stf-xxxxxxx` | `stf-9309bbf` | 268M |
 
 A per-district collision guard (`_seen_student_ids`, `_seen_section_ids` and `_seen_entity_ids` sets with a retry loop, `make_unique_id`) ensures zero duplicate school, teacher, staff, student and section IDs regardless of district size. This matters at scale: 7-hex-character teacher IDs collided once in a 250-school, 15.6k-teacher run before the guard. Student and teacher emails and usernames have their own guard (see Email / Username Uniqueness).
+
+---
+
+## Memory Use at Scale
+
+A 250-school district (~281k students, ~2.9M enrollments, 125k sections) is generated in one process and used to peak at about 2.5 GB, which a small host (Streamlit's free tier) cannot hold. It now peaks at under 1 GB (about 850 MB measured, with the standard and AnySchool schemas both on):
+
+- **Compact rows.** Enrollments, students and attendance rows are `__slots__` records (`make_row_class` in `generator_core.py`) that behave like dicts (`row["Col"]`, `.get`, `.copy()`, `.update()`, `{**row}`), so the edge-case code is unchanged. They take about a third of the memory of a dict per row. Writing a column that does not exist raises `KeyError`.
+- **Streaming export.** CSVs are written row by row with `csv.writer` (`append_data`), in the column order of `CSV_HEADERS`. The AnySchool conversion and the attendance filter are generators, so no second copy of the district, and no pandas DataFrame of it, is ever built.
+- **Memory is returned after each district** (`release_memory`: `gc.collect()` plus glibc `malloc_trim` where available), so the process is small again by the time the zip is built.
+- **The app keeps only the zip.** `app.py` deletes the CSV folder once it is archived and remembers the zip in `st.session_state`, so the download button survives Streamlit's rerun on click (`on_click="ignore"`, Streamlit 1.43+).
+
+Output is byte-identical to the previous implementation for the same seed (checked across clean, all static edge cases, and all 3-day scenarios, with both schemas).
