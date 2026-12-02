@@ -152,6 +152,20 @@ def census_full_name(gender=None):
 # ==========================================
 # 1. CONSTANTS & DEFAULTS
 # ==========================================
+def current_school_start_year(today=None):
+    """Fall start year of the school year that contains `today` (Jul-Dec -> this year, Jan-Jun -> last year)."""
+    today = today or datetime.date.today()
+    return today.year if today.month >= 7 else today.year - 1
+
+def resolve_start_year(config):
+    """SCHOOL_START_YEAR if the user set one, otherwise the current school year (from today's date)."""
+    val = str(config.get("SCHOOL_START_YEAR", "")).strip()
+    return int(val) if val.isdigit() else current_school_start_year()
+
+def resolve_att_start_date(config):
+    """ATT_START_DATE if set, otherwise September 1 of the resolved school year."""
+    return str(config.get("ATT_START_DATE", "")).strip() or f"{resolve_start_year(config)}-09-01"
+
 DEFAULTS = {
     "ID_MODE": "alphanumeric",
     "OUTPUT_FORMAT": "csv",
@@ -163,7 +177,7 @@ DEFAULTS = {
     "TEACHERS_PER_SCHOOL": "15-30",
     "STUDENTS_PER_SECTION": "18-32",
     "SECTIONS_PER_TEACHER_TERM": 5,
-    "SCHOOL_START_YEAR": "2025",
+    "SCHOOL_START_YEAR": "",   # "" = auto: derived from today's date (see current_school_start_year)
     "NUM_TERMS": 2,
     "INCLUDE_SUMMER": True,
     "PROB_FRL": 0.45,
@@ -176,7 +190,7 @@ DEFAULTS = {
     "DO_CONTACTS": True,
     "DO_RESOURCES": False,
     "DO_ATTENDANCE": False,
-    "ATT_START_DATE": "2025-09-01",
+    "ATT_START_DATE": "",      # "" = auto: Sept 1 of the school start year
     "ATT_DAYS": 5,
     "ATT_MODE": "Section",
     "PROB_CO_TEACHER": 0.15,  # Probability any section gets a co-teacher assigned (Teacher_2_id).
@@ -710,10 +724,13 @@ def parse_count(val_input):
         try: return max(1, int(val_str))
         except: return 10
 
-def generate_dob(grade):
-    current_year = datetime.date.today().year
+def generate_dob(grade, start_year=None):
+    """Birthdate for a student in `grade` during the school year starting fall `start_year`.
+    Uses a Sept 1 age cutoff: a KG student is 5 on Sept 1 of the start year."""
+    start_year = start_year or current_school_start_year()
     grade_map = {'PK': 4, 'KG': 5, '1': 6, '2': 7, '3': 8, '4': 9, '5': 10, '6': 11, '7': 12, '8': 13, '9': 14, '10': 15, '11': 16, '12': 17}
-    return fake.date_between(start_date=datetime.date(current_year - grade_map.get(grade, 10), 1, 1), end_date=datetime.date(current_year - grade_map.get(grade, 10), 12, 31)).strftime('%Y-%m-%d')
+    age = grade_map.get(grade, 10)
+    return fake.date_between(start_date=datetime.date(start_year - age - 1, 9, 2), end_date=datetime.date(start_year - age, 9, 1)).strftime('%Y-%m-%d')
 
 def generate_email_username(first, last, domain, fmt):
     f, l = re.sub(r'[^a-z]', '', first.lower()), re.sub(r'[^a-z]', '', last.lower())
@@ -749,6 +766,127 @@ def generate_household_contacts(student_last_name):
     }]
 
 # --- FILE STREAMING HELPERS ---
+# ==========================================
+# 3b. SCHEDULE ENGINE (sections + enrollments)
+# ==========================================
+# Every student gets exactly one section per period per term, in their own grade,
+# so there is no double-booking by construction. Teachers teach at most one section
+# per period. Elementary teachers are bound to a single grade; secondary teachers
+# have a home subject and teach several grades.
+ELEMENTARY_GRADES = ["KG", "1", "2", "3", "4", "5"]
+SCHEDULE_SUBJECTS = ['ELA', 'Math', 'Science', 'History', 'PE', 'Art']
+SECTION_MIN, SECTION_MAX = 15, 35
+
+def parse_range(val_input, default=(18, 32)):
+    """'18-32' -> (18, 32); '25' -> (25, 25). Falls back to default."""
+    s = str(val_input).strip()
+    try:
+        if "-" in s:
+            lo, hi = map(int, s.split("-"))
+        else:
+            lo = hi = int(s)
+    except ValueError:
+        return default
+    return (min(lo, hi), max(lo, hi))
+
+def target_section_size(subject, elementary, size_range):
+    """Realistic class size: elementary a bit smaller, PE/Art larger, core uses the configured range."""
+    lo, hi = size_range
+    if subject in ("PE", "Art"):
+        lo, hi = lo + 3, hi + 4
+    elif elementary:
+        lo, hi = lo - 3, hi - 4
+    lo = max(SECTION_MIN, min(lo, SECTION_MAX))
+    hi = max(lo, min(hi, SECTION_MAX))
+    return random.randint(lo, hi)
+
+def _split_into_groups(students, k):
+    """Shuffle and split into k groups of uneven (+/-10%) size, retrying so sizes stay in 15-35 when feasible."""
+    students = students[:]
+    random.shuffle(students)
+    n = len(students)
+    for attempt in range(25):
+        weights = [random.uniform(0.9, 1.1) for _ in range(k)]
+        total, acc, start, groups = sum(weights), 0.0, 0, []
+        for i, w in enumerate(weights):
+            acc += w
+            end = n if i == k - 1 else round(n * acc / total)
+            groups.append(students[start:end])
+            start = end
+        if all(len(g) <= SECTION_MAX for g in groups) or attempt == 24:
+            break
+    return [g for g in groups if g]
+
+def _largest_remainder(total, weights):
+    """Distribute `total` items proportionally to weights (list of numbers)."""
+    wsum = sum(weights) or 1
+    raw = [total * w / wsum for w in weights]
+    out = [int(r) for r in raw]
+    for i in sorted(range(len(raw)), key=lambda i: raw[i] - out[i], reverse=True)[: total - sum(out)]:
+        out[i] += 1
+    return out
+
+def build_teacher_pools(teacher_ids, students_by_grade):
+    """Split teachers into elementary (one grade each) and secondary (home subject) pools."""
+    elem_grades = [g for g in ELEMENTARY_GRADES if students_by_grade.get(g)]
+    sec_grades = [g for g in students_by_grade if g not in ELEMENTARY_GRADES and students_by_grade[g]]
+    n_elem_stu = sum(len(students_by_grade[g]) for g in elem_grades)
+    n_sec_stu = sum(len(students_by_grade[g]) for g in sec_grades)
+    teachers = teacher_ids[:]
+    random.shuffle(teachers)
+    n_elem = round(len(teachers) * n_elem_stu / max(1, n_elem_stu + n_sec_stu))
+    if n_elem_stu and n_elem == 0: n_elem = 1
+    if n_sec_stu and n_elem >= len(teachers): n_elem = max(0, len(teachers) - 1)
+    elem_teachers, sec_teachers = teachers[:n_elem], teachers[n_elem:]
+
+    grade_pools = {}
+    if elem_grades and elem_teachers:
+        counts = _largest_remainder(len(elem_teachers), [len(students_by_grade[g]) for g in elem_grades])
+        i = 0
+        for g, c in zip(elem_grades, counts):
+            grade_pools[g] = elem_teachers[i:i + c] or elem_teachers   # tiny school: share if a grade got none
+            i += c
+    elif elem_grades:
+        for g in elem_grades: grade_pools[g] = sec_teachers            # no dedicated elementary teachers
+    specialty = {t: SCHEDULE_SUBJECTS[i % len(SCHEDULE_SUBJECTS)] for i, t in enumerate(sec_teachers)}
+    return grade_pools, sec_teachers or teachers, specialty, elem_grades, sec_grades
+
+def plan_period(period, grade_order, students_by_grade, grade_pools, sec_pool, specialty,
+                elem_grades, sec_grades, size_range, load):
+    """Return [(teacher_id, grade, subject, [students])] for one period of one term.
+    `load` counts sections taught per teacher so far; the least-loaded teacher is used first."""
+    plan = []
+    # --- elementary: teacher is bound to a single grade ---
+    for g in elem_grades:
+        subj = SCHEDULE_SUBJECTS[(period - 1 + grade_order.index(g)) % len(SCHEDULE_SUBJECTS)]
+        studs, pool = students_by_grade[g], grade_pools[g]
+        k = round(len(studs) / target_section_size(subj, True, size_range))
+        k = max(1, min(len(pool), max(k, -(-len(studs) // SECTION_MAX))))
+        picks = sorted(pool, key=lambda t: (load[t], random.random()))[:k]
+        for t, grp in zip(picks, _split_into_groups(studs, k)):
+            plan.append((t, g, subj, grp)); load[t] += 1
+    # --- secondary: teachers prefer their home subject, any grade ---
+    wanted = {}
+    for g in sec_grades:
+        subj = SCHEDULE_SUBJECTS[(period - 1 + grade_order.index(g)) % len(SCHEDULE_SUBJECTS)]
+        n = len(students_by_grade[g])
+        k = round(n / target_section_size(subj, False, size_range))
+        wanted[g] = (subj, max(1, max(k, -(-n // SECTION_MAX))))
+    while sum(k for _, k in wanted.values()) > len(sec_pool):       # not enough teachers: enlarge classes
+        g = min((g for g in wanted if wanted[g][1] > 1), key=lambda g: len(students_by_grade[g]) / (wanted[g][1] - 1), default=None)
+        if g is None: break
+        wanted[g] = (wanted[g][0], wanted[g][1] - 1)
+    free = set(sec_pool)
+    for g in sec_grades:
+        subj, k = wanted[g]
+        for grp in _split_into_groups(students_by_grade[g], k):
+            if not free: break
+            match = [t for t in free if specialty.get(t) == subj] or list(free)
+            t = min(match, key=lambda t: (load[t], random.random()))
+            free.discard(t); load[t] += 1
+            plan.append((t, g, subj, grp))
+    return plan
+
 def init_files(out_dir, schema, do_attendance=False, do_resources=False):
     HEADERS = {
         "schools": ["School_id", "School_name", "School_number", "Low_grade", "High_grade", "Principal", "Principal_email", "School_address", "School_city", "School_state", "School_zip", "School_phone"],
@@ -857,7 +995,8 @@ def export_district_state(config, base_dir, dist_name, folder_suffix, db):
 # ==========================================
 def run_generation(config, base_output_dir, status_callback=None, progress_callback=None):
     random.shuffle(GENERIC_DISTRICT_NAMES)
-    CORE_TERMS = generate_term_schedule(config["SCHOOL_START_YEAR"], config["NUM_TERMS"])
+    start_year = resolve_start_year(config)
+    CORE_TERMS = generate_term_schedule(str(start_year), config["NUM_TERMS"])
 
     active_cases, do_3_day = get_active_cases(config)
 
@@ -911,54 +1050,11 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 ec_report("sc_18", f"Teacher_id: {scen_18_teacher}")
 
             grade_list = [str(g) if g > 0 else 'KG' for g in range(int(low) if low.isdigit() else 0, (int(high) if high.isdigit() else 12) + 1)]
-            school_section_ids = []
-            for t_id in school_teacher_ids:
-                for term in CORE_TERMS:
-                    t_start, t_end = term["Term_start"], term["Term_end"]
-                    for period_idx in range(config["SECTIONS_PER_TEACHER_TERM"]):
-                        sec_id = make_section_id(config["ID_MODE"])
-                        while sec_id in _seen_section_ids:
-                            sec_id = make_section_id(config["ID_MODE"])
-                        _seen_section_ids.add(sec_id)
-                        s_grade, s_subj = random.choice(grade_list), random.choice(['Math', 'Science', 'ELA', 'History', 'Art', 'PE'])
-                        sec_name = f"{s_grade} - {s_subj}"
-                        assigned_teacher = t_id
-
-                        # Section-level probabilistic edge cases
-                        r_sec = random.random()
-                        if ec_active("sc_04") and r_sec < 0.02:
-                            sec_name = str(random.randint(100000, 999999))
-                            ec_report("sc_04", f"Section_id: {sec_id} (Name: {sec_name})")
-                        elif ec_active("sc_05") and r_sec < 0.05:
-                            sec_name = "Homeroom"
-                            ec_report("sc_05", f"Section_id: {sec_id} (Name: {sec_name})")
-                        elif ec_active("sc_19") and r_sec < 0.06:
-                            sec_id = "".join([uuid.uuid4().hex for _ in range(3)])[:90]
-                            ec_report("sc_19", f"Section_id: {sec_id}")
-                        elif ec_active("sc_21") and r_sec < 0.07:
-                            s_grade = "13"
-                            ec_report("sc_21", f"Section_id: {sec_id} (Grade: 13)")
-                        elif ec_active("sc_22") and r_sec < 0.08:
-                            s_grade = "PK"
-                            ec_report("sc_22", f"Section_id: {sec_id} (Subject: {s_subj}, Classified as PK)")
-                        elif ec_active("sc_32") and r_sec < 0.09:
-                            t_start, t_end = "2035-08-01", "2035-12-15"
-                            ec_report("sc_32", f"Section_id: {sec_id} (Start: {t_start})")
-                        elif ec_active("sc_06") and r_sec > 0.98:
-                            assigned_teacher = ""
-                            ec_report("sc_06", f"Section_id: {sec_id}")
-
-                        _cname, _cnum, _cdesc = get_course(s_subj, s_grade)
-                        # Co-teacher assignment: pick a different teacher from the same school
-                        co_teacher_id = ""
-                        if config.get("PROB_CO_TEACHER", 0) > 0 and random.random() < config["PROB_CO_TEACHER"]:
-                            co_candidates = [tid for tid in school_teacher_ids if tid != assigned_teacher]
-                            if co_candidates:
-                                co_teacher_id = random.choice(co_candidates)
-                        dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": assigned_teacher, "Teacher_2_id": co_teacher_id, "Name": sec_name, "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": s_grade, "Subject": s_subj, "Term_name": term["Term_name"], "Term_start": t_start, "Term_end": t_end, "Period": str(period_idx + 1)})
-                        school_section_ids.append({"id": sec_id, "grade": s_grade})
-
-            estimated_students = int((len(school_section_ids) * parse_count(config["STUDENTS_PER_SECTION"])) / config["SECTIONS_PER_TEACHER_TERM"])
+            size_range = parse_range(config["STUDENTS_PER_SECTION"])
+            # Each student takes one section per period, so a school needs about
+            # (teachers x average section size) students to keep every teacher busy.
+            # 10% headroom keeps classes under the 35 cap when a grade's teacher pool is small.
+            estimated_students = int(len(school_teacher_ids) * (size_range[0] + size_range[1]) / 2 * 0.9)
             school_student_objs = []
             for stu_idx in range(estimated_students):
                 stu_id = make_student_id(config["ID_MODE"], base_id_seq, 200000 + (s_idx * 5000) + stu_idx)
@@ -966,6 +1062,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     stu_id = make_student_id(config["ID_MODE"])
                 _seen_student_ids.add(stu_id)
                 f, l, s_grade = census_first_name(), census_last_name(), random.choice(grade_list)
+                true_grade = s_grade   # sc_26 may overwrite s_grade; scheduling uses the real grade
 
                 # Student name / id edge cases
                 r_val = random.random()
@@ -1025,7 +1122,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                 stu_obj = {
                     "School_id": school_id, "Student_id": stu_id, "Student_number": stu_id[:8], "State_id": f"{state_abbr}-{stu_id[:8]}",
                     "Last_name": l, "First_name": f, "Grade": s_grade, "Gender": random.choice(['M', 'F']),
-                    "DOB": generate_dob(s_grade), "Student_email": email, "Username": uname,
+                    "DOB": generate_dob(s_grade, start_year), "Student_email": email, "Username": uname,
                     "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0],
                     "Hispanic_latino": hispanic_val,
                     "Home_language": home_lang,
@@ -1041,20 +1138,64 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     "Contact_relationship": "", "Contact_type": "", "Contact_name": "",
                     "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""
                 }
-                school_student_objs.append(stu_obj)
+                school_student_objs.append((stu_obj, true_grade))
                 if config["DO_CONTACTS"]:
                     for c in generate_household_contacts(l):
                         r = stu_obj.copy(); r.update(c); dist_db["students"].append(r)
                 else:
                     dist_db["students"].append(stu_obj)
 
-            students_by_grade = {g: [s for s in school_student_objs if s['Grade'] == g] for g in grade_list}
-            for sec in school_section_ids:
-                avail = students_by_grade.get(sec['grade'], [])
-                if avail:
-                    for s in random.sample(avail, k=min(parse_count(config["STUDENTS_PER_SECTION"]), len(avail))):
-                        dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec['id'], "Student_id": s['Student_id']})
+            # --- SECTIONS + ENROLLMENTS (clean baseline; planted edge cases are applied on top) ---
+            students_by_grade = {g: [s for s, true_g in school_student_objs if true_g == g] for g in grade_list}
+            grade_pools, sec_pool, specialty, elem_grades, sec_grades = build_teacher_pools(school_teacher_ids, students_by_grade)
+            teacher_load = {t: 0 for t in school_teacher_ids}
+            for term in CORE_TERMS:
+                for period in range(1, config["SECTIONS_PER_TEACHER_TERM"] + 1):
+                    for assigned_teacher, s_grade, s_subj, members in plan_period(
+                            period, grade_list, students_by_grade, grade_pools, sec_pool, specialty,
+                            elem_grades, sec_grades, size_range, teacher_load):
+                        t_start, t_end = term["Term_start"], term["Term_end"]
+                        sec_id = make_section_id(config["ID_MODE"])
+                        while sec_id in _seen_section_ids:
+                            sec_id = make_section_id(config["ID_MODE"])
+                        _seen_section_ids.add(sec_id)
+                        sec_name = f"{s_grade} - {s_subj}"
+                        t_id = assigned_teacher
 
+                        # Section-level probabilistic edge cases
+                        r_sec = random.random()
+                        if ec_active("sc_04") and r_sec < 0.02:
+                            sec_name = str(random.randint(100000, 999999))
+                            ec_report("sc_04", f"Section_id: {sec_id} (Name: {sec_name})")
+                        elif ec_active("sc_05") and r_sec < 0.05:
+                            sec_name = "Homeroom"
+                            ec_report("sc_05", f"Section_id: {sec_id} (Name: {sec_name})")
+                        elif ec_active("sc_19") and r_sec < 0.06:
+                            sec_id = "".join([uuid.uuid4().hex for _ in range(3)])[:90]
+                            ec_report("sc_19", f"Section_id: {sec_id}")
+                        elif ec_active("sc_21") and r_sec < 0.07:
+                            s_grade = "13"
+                            ec_report("sc_21", f"Section_id: {sec_id} (Grade: 13)")
+                        elif ec_active("sc_22") and r_sec < 0.08:
+                            s_grade = "PK"
+                            ec_report("sc_22", f"Section_id: {sec_id} (Subject: {s_subj}, Classified as PK)")
+                        elif ec_active("sc_32") and r_sec < 0.09:
+                            t_start, t_end = f"{start_year + 10}-08-01", f"{start_year + 10}-12-15"
+                            ec_report("sc_32", f"Section_id: {sec_id} (Start: {t_start})")
+                        elif ec_active("sc_06") and r_sec > 0.98:
+                            assigned_teacher = ""
+                            ec_report("sc_06", f"Section_id: {sec_id}")
+
+                        _cname, _cnum, _cdesc = get_course(s_subj, s_grade)
+                        # Co-teacher assignment: pick a different teacher from the same school
+                        co_teacher_id = ""
+                        if config.get("PROB_CO_TEACHER", 0) > 0 and random.random() < config["PROB_CO_TEACHER"]:
+                            co_candidates = [tid for tid in school_teacher_ids if tid != t_id]
+                            if co_candidates:
+                                co_teacher_id = random.choice(co_candidates)
+                        dist_db["sections"].append({"School_id": school_id, "Section_id": sec_id, "Teacher_id": assigned_teacher, "Teacher_2_id": co_teacher_id, "Name": sec_name, "Course_name": _cname, "Course_number": _cnum, "Course_description": _cdesc, "Grade": s_grade, "Subject": s_subj, "Term_name": term["Term_name"], "Term_start": t_start, "Term_end": t_end, "Period": str(period)})
+                        for s in members:
+                            dist_db["enrollments"].append({"School_id": school_id, "Section_id": sec_id, "Student_id": s['Student_id']})
 
             # --- RESOURCE GENERATION ---
             # Generate 1-3 synthetic resources per unique course taught in this school.
@@ -1121,7 +1262,7 @@ def run_generation(config, base_output_dir, status_callback=None, progress_callb
                     sc36_f, sc36_l = census_full_name()
                     sc36_uname, sc36_email = generate_email_username(sc36_f, sc36_l, current_domain, config["USERNAME_FMT"])
                     sc36_grade = sc36_teacher_sections[0]["Grade"] if sc36_teacher_sections[0]["Grade"] in grade_list else grade_list[0]
-                    sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id[:8], "State_id": f"{state_abbr}-{sc36_stu_id[:8]}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
+                    sc36_stu = {"School_id": school_id, "Student_id": sc36_stu_id, "Student_number": sc36_stu_id[:8], "State_id": f"{state_abbr}-{sc36_stu_id[:8]}", "Last_name": sc36_l, "First_name": sc36_f, "Grade": sc36_grade, "Gender": random.choice(['M', 'F']), "DOB": generate_dob(sc36_grade, start_year), "Student_email": sc36_email, "Username": sc36_uname, "Race": random.choices(CLEVER_RACE_VALUES, weights=RACE_WEIGHTS)[0], "Hispanic_latino": "N", "Home_language": random.choices(LANG_KEYS, weights=get_lang_weights(config["PROB_HISPANIC"]))[0], "IEP_status": "N", "FRL_status": "N", "ELL_status": "N", "Section_504_status": "N", "Gifted_status": "N", "Disability_status": "N", "Disability_type": "", "Disability_code": "", "ext.locker_number": "", "ext.bus_route": "", "Contact_relationship": "", "Contact_type": "", "Contact_name": "", "Contact_phone": "", "Contact_phone_type": "", "Contact_email": "", "Contact_sis_id": ""}
                     dist_db["students"].append(sc36_stu)
                     # Enroll only in this one teacher's sections
                     for sec in sc36_teacher_sections:

@@ -3,7 +3,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
 from rich.prompt import IntPrompt, Confirm, Prompt
 from rich.table import Table
-from generator_core import DEFAULTS, EDGE_CASE_REGISTRY, STATIC_CASES, THREE_DAY_CASES, run_generation
+from generator_core import current_school_start_year, DEFAULTS, EDGE_CASE_REGISTRY, STATIC_CASES, THREE_DAY_CASES, run_generation
 
 console = Console()
 console.rule("[bold green]Clever Demo District Generator (CLI)[/bold green]")
@@ -21,7 +21,7 @@ if not Confirm.ask("Apply ALL default settings?", default=False):
     config["STUDENTS_PER_SECTION"] = Prompt.ask("Students per Section (e.g. '15-30')", default=str(DEFAULTS["STUDENTS_PER_SECTION"]))
     config["SECTIONS_PER_TEACHER_TERM"] = IntPrompt.ask("Sections per Teacher (per Term)", default=DEFAULTS["SECTIONS_PER_TEACHER_TERM"])
 
-    config["SCHOOL_START_YEAR"] = Prompt.ask("School Start Year (YYYY)", default=DEFAULTS["SCHOOL_START_YEAR"])
+    config["SCHOOL_START_YEAR"] = Prompt.ask("School Start Year (YYYY)", default=str(current_school_start_year()))
     config["NUM_TERMS"] = IntPrompt.ask("Terms per Year", choices=["2", "3", "4"], default=DEFAULTS["NUM_TERMS"])
     config["INCLUDE_SUMMER"] = Confirm.ask("Include Summer Session?", default=DEFAULTS["INCLUDE_SUMMER"])
 
