@@ -97,6 +97,14 @@ else:
     console.print("\n[dim]No edge cases selected — a clean dataset will be generated.[/dim]")
 
 console.print("\n[bold cyan]-- Optional Data Files --[/bold cyan]")
+config["DO_ATTENDANCE"] = Confirm.ask(
+    "Generate Attendance Data? (attendance.csv for a short window of recent school days)",
+    default=DEFAULTS.get("DO_ATTENDANCE", False)
+)
+if config["DO_ATTENDANCE"]:
+    config["ATT_DAYS"] = IntPrompt.ask("Attendance: number of school days", default=DEFAULTS["ATT_DAYS"])
+    config["ATT_MODE"] = Prompt.ask("Attendance mode", choices=["Section", "Daily", "Both"], default=DEFAULTS["ATT_MODE"])
+    config["ATT_START_DATE"] = Prompt.ask("Attendance start date (YYYY-MM-DD, blank = most recent school days)", default="").strip()
 config["DO_RESOURCES"] = Confirm.ask(
     "Generate Resources Data? (1-3 synthetic resources per course for content mapping)",
     default=DEFAULTS.get("DO_RESOURCES", False)
