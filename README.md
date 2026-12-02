@@ -49,6 +49,7 @@ demo-district-generator/
 ├── app.py                  # Streamlit web UI
 ├── cli.py                  # Rich terminal CLI
 ├── add_courses_to_sections.py  # Standalone script to enrich an existing sections.csv
+├── validate_district.py    # Checks an output folder; edge-case aware (see below)
 ├── requirements.txt
 ├── README.md
 └── docs/
@@ -57,6 +58,14 @@ demo-district-generator/
     ├── edge-cases.md       # All 39 edge case scenarios
     └── data-realism.md     # Name engine, demographics, and school distribution logic
 ```
+
+## Validating Output
+
+```bash
+python validate_district.py district_data_output/<District>_Data/standard
+```
+
+The validator is edge-case aware. When edge cases were enabled, the generator writes `<District>_edge_cases_report.txt` next to the output folders; the validator finds it (or takes `--report PATH`), leaves the deliberately planted students, sections, teachers and staff out of every baseline check, and lists the planted scenarios separately with a few cross-checks (for example, the number of sections without a teacher must match sc_06). With no report, or with `--ignore-report`, the dataset is treated as clean and every check must be OK.
 
 ---
 
