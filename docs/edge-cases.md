@@ -38,7 +38,7 @@ These work in a standard single-day dataset. They can be combined freely with ea
 | 26 | Unsupported Student Grades | Some students are assigned an unsupported grade value (e.g. "-1"). |
 | 28 | No Username | Some students have an empty `Username` field. |
 | 29 | Student/Teacher Matching SIS ID | A student is given the same SIS ID as an existing teacher. |
-| 32 | Terms Not in Session | A small number of sections are assigned term dates far in the future. |
+| 32 | Terms Not in Session | A small number of sections are assigned term dates ten years in the future. Capped at 0.5% of a district's sections (min 1, max 25, `SC_32_MAX`); the edge-case report lists every affected section. |
 | 35 | Teacher with No Student Mapping | One teacher is given sections that receive zero enrollments, so no students are associated with them. |
 | 36 | Student Associated with Only One Teacher | One student is enrolled exclusively in sections belonging to a single teacher. |
 | 37 | Teachers Spanning Same and Different Schools | Two teachers are duplicated into a second school, creating contrast between single-school and multi-school teachers in the same dataset. |
