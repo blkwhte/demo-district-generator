@@ -3,4 +3,3 @@ faker
 pandas
 rich
 openpyxl
-altair<5
