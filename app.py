@@ -71,13 +71,19 @@ with st.expander("Advanced Settings"):
 # --- EDGE CASES ---
 selected_edge_cases = []
 
+def _set_all(child_keys, master_key):
+    """'Select All' callback: set every child checkbox to the master's state. (A checkbox with a key keeps
+    its own state, so changing its `value=` argument no longer re-checks it.)"""
+    for k in child_keys:
+        st.session_state[k] = st.session_state[master_key]
+
 with st.expander("📋 Edge Cases — Static Scenarios (Single-Day)", expanded=False):
-    select_all_static = st.checkbox("Select All Static", key="select_all_static")
+    st.checkbox("Select All Static", key="select_all_static", on_change=_set_all,
+                args=([ec["key"] for ec in STATIC_CASES], "select_all_static"))
     st.markdown("---")
     for ec in STATIC_CASES:
         checked = st.checkbox(
             f"**Sc {ec['number']}** — {ec['label']}",
-            value=select_all_static,
             help=ec["description"],
             key=ec["key"]
         )
@@ -86,12 +92,12 @@ with st.expander("📋 Edge Cases — Static Scenarios (Single-Day)", expanded=F
 
 with st.expander("🔄 Edge Cases — 3-Day Rotation Scenarios", expanded=False):
     st.info("Enabling any of these will automatically generate Day 1, Day 2, and Day 3 output folders.", icon="ℹ️")
-    select_all_3day = st.checkbox("Select All 3-Day", key="select_all_3day")
+    st.checkbox("Select All 3-Day", key="select_all_3day", on_change=_set_all,
+                args=([ec["key"] for ec in THREE_DAY_CASES], "select_all_3day"))
     st.markdown("---")
     for ec in THREE_DAY_CASES:
         checked = st.checkbox(
             f"**Sc {ec['number']}** — {ec['label']}",
-            value=select_all_3day,
             help=ec["description"],
             key=ec["key"]
         )
