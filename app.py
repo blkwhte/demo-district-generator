@@ -135,3 +135,19 @@ if st.session_state.get("zip_ready") and os.path.exists(zip_path):
     with open(zip_path, "rb") as fp:
         st.download_button(label="Download Data (ZIP)", data=fp, file_name="district_data_output.zip",
                            mime="application/zip", on_click="ignore")
+
+# Environment details, handy when something behaves differently on a hosted deployment.
+with st.expander("Diagnostics", expanded=False):
+    import sys, resource, importlib.metadata as md
+    def _ver(pkg):
+        try: return md.version(pkg)
+        except Exception: return "not installed"
+    _peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    _peak_mb = _peak / 1024 if sys.platform != "darwin" else _peak / (1024 * 1024)
+    st.code(
+        f"python     {sys.version.split()[0]}\n"
+        f"streamlit  {_ver('streamlit')}\n"
+        f"starlette  {_ver('starlette')}\n"
+        f"tornado    {_ver('tornado')}\n"
+        f"peak memory of this app process so far: {_peak_mb:,.0f} MB",
+        language="text")
